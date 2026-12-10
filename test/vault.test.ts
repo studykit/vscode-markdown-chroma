@@ -79,12 +79,12 @@ test('reference candidates track saved and dirty labels without executing or ind
   assert.deepEqual([...f.vault.referenceFiles('real-label', path.join(f.root, '..', 'outside.md'))], []);
 });
 
-test('build output and .chromaignore patterns are excluded from lookup and reference candidates', async t => {
+test('.chromaignore patterns are excluded from lookup and reference candidates', async t => {
   const label = '(shared)=\n## Shared\n';
   const f = await fixture(t, {
     'Main.md': '', 'Target.md': label, '_build/site/Target-0123.md': label, 'node_modules/pkg/Target.md': label,
     'archive/Old.md': label, 'archive/Keep.md': label, 'drafts/Draft.md': label, 'notes/Draft.md': label, 'image.png': '',
-    '.chromaignore': '# Gitignore syntax\narchive/\n!archive/Keep.md\n/drafts\n*.png\n',
+    '.chromaignore': '# Gitignore syntax\n_build/\nnode_modules/\n.claude/\narchive/\n!archive/Keep.md\n/drafts\n*.png\n',
   });
   const source = path.join(f.root, 'Main.md');
   assert.deepEqual([...f.vault.referenceFiles('shared', source)].map(file => path.relative(f.root, file)).sort(),

@@ -6,9 +6,7 @@ import ignore, { type Ignore } from 'ignore';
 export const IGNORE_FILE = '.chromaignore';
 export const MAX_IGNORE_FILE_BYTES = 256 * 1024;
 
-const builtIn = (part: string) => part.startsWith('.') || part === 'node_modules' || part === '_build';
-
-/** Built-in exclusions plus optional `.chromaignore` patterns, matched on root-relative paths. */
+/** Optional `.chromaignore` patterns, matched on root-relative paths. */
 export class PathRules {
   private constructor(private readonly rules?: Ignore, readonly error?: string) {}
 
@@ -27,9 +25,7 @@ export class PathRules {
    */
   excludes(relative: string, directory = false): boolean {
     const parts = relative.split(/[\\/]/).filter(Boolean);
-    if (!parts.length) return false;
-    if (parts.some(builtIn)) return true;
-    if (!this.rules) return false;
+    if (!parts.length || !this.rules) return false;
     const portable = parts.join('/');
     try { return this.rules.ignores(directory ? `${portable}/` : portable); }
     catch { return false; }

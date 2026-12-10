@@ -53,8 +53,9 @@ test('watch updates persisted snapshots on save, atomic replacement, rename, cre
   } finally { await handle.close(); await f.cleanup(); }
 });
 
-test('watch includes config, bibliography and assets; excludes hidden trees, symlinks and its cache', { timeout: 15000 }, async () => {
+test('watch includes config, bibliography and assets; excludes .chromaignore trees, symlinks and its cache', { timeout: 15000 }, async () => {
   const f = await fixture();
+  await fs.writeFile(path.join(f.root, '.chromaignore'), '.hidden/\nnode_modules/\n_build/\n');
   await fs.writeFile(path.join(f.root, 'a.md'), '---\nbibliography: refs.bib\n---\n# One\n![A](image.png)\n');
   await fs.writeFile(path.join(f.root, 'refs.bib'), '@article{one, title={First}}\n');
   let refreshCalls = 0;

@@ -9,6 +9,7 @@ export interface SectionOutline { title: string; id?: string; children?: Section
 /** Full Node/debug results retain snapshot diagnostics; retrieval status follows the requested scope. */
 export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   const all = result.diagnostics ?? [];
+  if ('summary' in result && 'entries' in result) return { complete: result.complete, diagnostics: result.entries, issues: [] };
   if ('expansion' in result) return { complete: result.complete, diagnostics: all, issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
   const globalTermSelection = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
     || (query?.command === 'read' && query.arguments.selections?.some(selection => selection.kind === 'term' && !selection.file));
@@ -98,6 +99,12 @@ const list = (rows: string[], empty: string) => rows.length ? rows.map(row => `-
 /** Text output for the CLI; MCP keeps its structured retrieval responses. */
 export function formatCliResult(result: QueryResult): string {
   if ('documentCount' in result) return `Indexed ${result.documentCount} documents${result.complete ? '' : ' (partial)'}.\n`;
+  if ('summary' in result && 'entries' in result) {
+    if (!result.entries.length) return 'No diagnostics.\n';
+    const head = result.summary.map(item => `- ${display(item.code)} (${item.severity}): ${item.count}${item.files ? ` in ${item.files} ${item.files === 1 ? 'file' : 'files'}` : ''}\n`).join('');
+    const body = result.entries.map(item => `- ${display(item.file ?? '.')}${item.line ? `:${item.line}` : ''} [${item.severity}] ${display(item.code)}: ${display(item.message)}\n`).join('');
+    return `Summary:\n${head}\nDetails:\n${body}`;
+  }
   if ('notes' in result) return list(result.notes.map(note => `${display(note.title)} (${display(note.file)})`), 'No notes found.');
   if ('sections' in result) return result.sections.map(section => `${'  '.repeat(Math.max(0, section.headingPath.length - 1))}${section.id === 'preamble' ? '[preamble]' : display(section.title)}\n`).join('');
   if ('content' in result) return result.content;
@@ -164,6 +171,11 @@ const presentSelection = (selection: ReadSelection) => {
 export function presentResult(result: QueryResult, query?: IndexQuery): Record<string, unknown> & { complete: boolean } {
   let data: Record<string, unknown>;
   if ('documentCount' in result) data = { documents: result.documentCount };
+  else if ('summary' in result && 'entries' in result) data = {
+    ...(result.file ? { file: result.file } : {}),
+    summary: result.summary,
+    entries: result.entries.map(item => ({ ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), code: item.code, severity: item.severity, message: item.message })),
+  };
   else if ('notes' in result) data = { notes: result.notes.map(note => ({ file: note.file, title: note.title })) };
   else if ('sections' in result) data = { file: result.file, sections: sectionOutline(result.sections) };
   else if ('expansion' in result) data = { file: result.file, line: result.line, directive: result.directive, content: result.content, sources: result.sources };

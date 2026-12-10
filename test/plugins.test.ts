@@ -130,7 +130,7 @@ test('plugin source changes, removal and unavailable definitions invalidate warm
 });
 
 test('configured plugins use bounded root-bound reads and never execute JS or Python', async t => {
-  const f = await fixture({ 'myst.yml': 'project:\n  plugins:\n    - safe.mjs\n    - type: executable\n      path: safe.py\n    - missing.mjs\n    - linked.mjs\n    - ../outside.mjs\n    - node_modules/excluded.mjs\n    - https://example.invalid/plugin.mjs\n',
+  const f = await fixture({ '.chromaignore': 'node_modules/\n', 'myst.yml': 'project:\n  plugins:\n    - safe.mjs\n    - type: executable\n      path: safe.py\n    - missing.mjs\n    - linked.mjs\n    - ../outside.mjs\n    - node_modules/excluded.mjs\n    - https://example.invalid/plugin.mjs\n',
     'guide.md': source + '\n:::{custom:py}\n:::\n', 'safe.py': `plugin = {'directives': [{'name':'custom:py'}]}\nraise RuntimeError('Do not run')\n`,
     'node_modules/excluded.mjs': javascript }); t.after(f.cleanup);
   const marker = path.join(f.directory, 'executed');
@@ -187,4 +187,34 @@ for (const transportKind of ['stdio', 'http'] as const) test(`${transportKind} M
     }
     assert.equal(stderr, '');
   } finally { await client.close(); await http?.close(); await f.cleanup(); }
+});
+
+test('chroma.index.yml plugins ignore suppresses plugin warnings while keeping real syntax errors', async t => {
+  const f = await fixture({
+    'myst.yml': 'version: 1\nproject:\n  plugins:\n    - ./plugins/cite.mjs\n',
+    'plugins/cite.mjs': `export default { roles: [{ name: 'cite', run: () => [] }], directives: [{ name: 'badge', run: () => [] }] };`,
+    'chroma.index.yml': 'version: 1\nplugins:\n  roles:\n    cite: ignore\n  directives:\n    badge: ignore\n',
+    'docs/a.md': '# A\n\nSee [B](b.md). Value{cite}`s1`.\n\n:::{badge}\nOK\n:::\n',
+    'docs/b.md': '# B\n',
+  }); t.after(f.cleanup);
+  const indexed = await f.cli('index', '--json');
+  assert.equal(indexed.code, 0); assert.equal(indexed.stderr, '');
+  assert.equal(JSON.parse(indexed.stdout).complete, true);
+  const backlinks = await f.cli('backlinks', 'docs/b.md', '--json');
+  assert.equal(backlinks.code, 0); assert.equal(backlinks.stderr, '');
+  const data = JSON.parse(backlinks.stdout);
+  assert.equal(data.complete, true); assert.equal(data.backlinks.length, 1);
+  // Real typos remain mystSyntax errors even when other extensions are ignored.
+  await f.write('docs/a.md', '# A\nValue{cite}`s1` and {cit}`typo`.\n');
+  const typo = await f.cli('diagnostics', '--json');
+  assert.equal(typo.code, 1);
+  const entries = JSON.parse(typo.stdout).entries;
+  assert.equal(entries.length, 1); assert.equal(entries[0].code, 'mystSyntax'); assert.match(entries[0].message, /unknown role: cit/);
+  // Removing chroma.index.yml invalidates cached config and restores pluginContentNotIndexed.
+  await f.write('docs/a.md', '# A\nValue{cite}`s1`.\n');
+  assert.equal((await f.cli('index', '--json')).code, 0);
+  await fs.rm(path.join(f.root, 'chroma.index.yml'));
+  const restored = await f.cli('diagnostics', '--json');
+  assert.equal(restored.code, 1);
+  assert.equal(JSON.parse(restored.stdout).entries[0].code, 'pluginContentNotIndexed');
 });

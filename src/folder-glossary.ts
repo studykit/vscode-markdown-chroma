@@ -13,25 +13,44 @@ const ruleSchema = z.strictObject({
   include: z.string().min(1).max(512).refine(value => !/^[\/!]|[\u0000-\u001f\\:]|(?:^|\/)\.\.(?:\/|$)/.test(value), 'Expected a root-relative glob.'),
   definitionHeading: z.string().trim().min(1).max(256),
 });
-const configSchema = z.strictObject({ version: z.literal(1), glossaries: z.array(ruleSchema).max(64) });
+const pluginActionSchema = z.literal('ignore');
+const pluginNameSchema = z.string().trim().min(1).max(128);
+const pluginConfigSchema = z.strictObject({
+  roles: z.record(pluginNameSchema, pluginActionSchema).optional(),
+  directives: z.record(pluginNameSchema, pluginActionSchema).optional(),
+});
+const configSchema = z.strictObject({
+  version: z.literal(1),
+  glossaries: z.array(ruleSchema).max(64).optional(),
+  plugins: pluginConfigSchema.optional(),
+});
 type Rule = { matcher: Minimatch; definitionHeading: string };
-export type FolderGlossaryConfig = { rules: Rule[]; error?: string };
+export type PluginIndexAction = z.infer<typeof pluginActionSchema>;
+export type PluginIndexConfig = { roles: Record<string, PluginIndexAction>; directives: Record<string, PluginIndexAction> };
+export type FolderGlossaryConfig = { rules: Rule[]; plugins: PluginIndexConfig; error?: string };
 export type FolderGlossaryMatch = { heading?: string; error?: string };
+const emptyPlugins = (): PluginIndexConfig => ({ roles: {}, directives: {} });
 
 export function parseFolderGlossaryConfig(source: string | undefined): FolderGlossaryConfig {
-  if (source === undefined) return { rules: [] };
+  if (source === undefined) return { rules: [], plugins: emptyPlugins() };
   try {
     const yaml = parseDocument(source, { uniqueKeys: true });
     if (yaml.errors.length) throw new Error(yaml.errors[0].message);
     const config = configSchema.parse(yaml.toJS({ maxAliasCount: 50 }));
-    return { rules: config.glossaries.map(({ include, definitionHeading }) => ({
-      matcher: new Minimatch(include.replace(/^\.\//, ''), { platform: 'linux', nonegate: true, nocomment: true, nobrace: true, noext: true }),
-      definitionHeading,
-    })) };
+    return {
+      rules: (config.glossaries ?? []).map(({ include, definitionHeading }) => ({
+        matcher: new Minimatch(include.replace(/^\.\//, ''), { platform: 'linux', nonegate: true, nocomment: true, nobrace: true, noext: true }),
+        definitionHeading,
+      })),
+      plugins: {
+        roles: { ...(config.plugins?.roles ?? {}) },
+        directives: { ...(config.plugins?.directives ?? {}) },
+      },
+    };
   } catch (error) {
     const reason = error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join('.')} ${issue.message}`).join(', ')
       : error instanceof Error ? error.message : String(error);
-    return { rules: [], error: `${FOLDER_GLOSSARY_CONFIG} — ${reason}` };
+    return { rules: [], plugins: emptyPlugins(), error: `${FOLDER_GLOSSARY_CONFIG} — ${reason}` };
   }
 }
 

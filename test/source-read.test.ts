@@ -35,6 +35,7 @@ test('observed source lines select exact repeated sections; raw reads need no in
   assert.ok('content' in broken); assert.equal(broken.complete, true); assert.equal(broken.content, 'Needle\n');
   await fs.writeFile(path.join(f.directory, 'outside.md'), 'outside'); await fs.symlink(path.join(f.directory, 'outside.md'), path.join(f.root, 'link.md'));
   await fs.writeFile(path.join(f.cache, 'excluded.md'), 'cache body');
+  await fs.writeFile(path.join(f.root, '.chromaignore'), '.hidden/\n');
   await fs.mkdir(path.join(f.root, '.hidden')); await fs.writeFile(path.join(f.root, '.hidden', 'secret.md'), 'hidden');
   await assert.rejects(f.service.execute({ command: 'read-lines', arguments: { file: '../outside.md', startLine: 1 } }), { code: 'outsideRoot' });
   await assert.rejects(f.service.execute({ command: 'read-lines', arguments: { file: 'link.md', startLine: 1 } }), { code: 'outsideRoot' });

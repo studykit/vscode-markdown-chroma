@@ -10,7 +10,7 @@ import { plainText } from '../references';
 import { parseFrontmatter } from '../frontmatter';
 import { termDirectiveDeclarations } from '../myst-config';
 import { glossaryIdentifier, normalizeGlossaries } from '../glossary';
-import { documentNodes, findFolderTerm, type FolderGlossaryMatch } from '../folder-glossary';
+import { documentNodes, findFolderTerm, type FolderGlossaryMatch, type PluginIndexConfig } from '../folder-glossary';
 import type { PluginNames } from './plugins';
 import { sourceCitationLabels } from '../source-citation';
 import { globalId, normalizeTag, type ContentItem, type DocumentIndex, type Reference, type Section, type Table, type Target } from './types';
@@ -54,7 +54,7 @@ function linkLiteral(value: string): string {
   return value.slice(0, end);
 }
 
-export function parseIndex(file: string, source: string, settings: Record<string, any> = {}, plugins?: PluginNames, glossary: FolderGlossaryMatch = {}): DocumentIndex {
+export function parseIndex(file: string, source: string, settings: Record<string, any> = {}, plugins?: PluginNames, glossary: FolderGlossaryMatch = {}, pluginConfig?: PluginIndexConfig): DocumentIndex {
   const frontmatter = parseFrontmatter(source);
   const lines = source.split('\n');
   const lastLine = lines.length - (source.endsWith('\n') ? 1 : 0);
@@ -89,13 +89,19 @@ export function parseIndex(file: string, source: string, settings: Record<string
   const raw = tokenizeMarkdown(body, rawOptions).tree as Node;
   normalizeGlossaries(raw, body, source => tokenizeMarkdown(source, rawOptions).tree as Node, vfile);
   const pluginDirectives = new Set(plugins?.directives), pluginRoles = new Set(plugins?.roles);
+  const ignoredDirectives = new Set(Object.entries(pluginConfig?.directives ?? {}).filter(([, action]) => action === 'ignore').map(([name]) => name));
+  const ignoredRoles = new Set(Object.entries(pluginConfig?.roles ?? {}).filter(([, action]) => action === 'ignore').map(([name]) => name));
   for (const message of vfile.messages) {
     const extension = /^unknown (directive|role): (.+)$/.exec(message.message);
-    if (extension && (extension[1] === 'directive' ? pluginDirectives : pluginRoles).has(extension[2])) continue;
+    if (extension) {
+      const known = extension[1] === 'directive' ? pluginDirectives : pluginRoles;
+      const ignoredExtension = extension[1] === 'directive' ? ignoredDirectives : ignoredRoles;
+      if (known.has(extension[2]) || ignoredExtension.has(extension[2])) continue;
+    }
     document.diagnostics.push({ code: 'mystSyntax', file, line: message.line ?? undefined, message: message.message, severity: message.fatal ? 'error' : 'warning' });
   }
-  for (const [type, registered] of [['mystDirective', pluginDirectives], ['mystRole', pluginRoles]] as const)
-    for (const node of all(raw, type)) if (registered.has(node.name) && (type !== 'mystDirective' || !configuredNames.has(node.name))) document.diagnostics.push({ code: 'pluginContentNotIndexed', file,
+  for (const [type, registered, skipped] of [['mystDirective', pluginDirectives, ignoredDirectives], ['mystRole', pluginRoles, ignoredRoles]] as const)
+    for (const node of all(raw, type)) if (registered.has(node.name) && !skipped.has(node.name) && (type !== 'mystDirective' || !configuredNames.has(node.name))) document.diagnostics.push({ code: 'pluginContentNotIndexed', file,
       line: node.position?.start.line, severity: 'warning', message: `Project plugin ${type === 'mystDirective' ? 'directive' : 'role'} "${node.name}" is declared, but its generated content is not indexed.` });
   if (plugins?.transforms || plugins?.unavailable) document.diagnostics.push({ code: 'pluginContentNotIndexed', file, severity: 'warning',
     message: 'Project plugin transforms or uninspected definitions may change document content. Plugins are not executed while indexing.' });

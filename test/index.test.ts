@@ -447,7 +447,7 @@ test('local MyST config and frontmatter overrides invalidate parsing; bibliograp
 });
 
 test('excluded paths and symlinks cannot become indexed or readable; invalid documents are partial', async t => {
-  const f = await fixture({ 'a.md': '# A\n', '.obsidian/secret.md': '# Secret\n', '.hidden.md': '# Hidden\n', 'node_modules/module.md': '# Module\n', '_build/built.md': '# Build\n', 'bad.md': '---\nduplicate: 1\nduplicate: 2\n---\n# Still parsed\n', 'large.md': 'x'.repeat(2 * 1024 * 1024 + 1) }); t.after(f.cleanup);
+  const f = await fixture({ 'a.md': '# A\n', '.obsidian/secret.md': '# Secret\n', '.hidden.md': '# Hidden\n', 'node_modules/module.md': '# Module\n', '_build/built.md': '# Build\n', '.chromaignore': '.obsidian/\n.hidden.md\nnode_modules/\n_build/\n', 'bad.md': '---\nduplicate: 1\nduplicate: 2\n---\n# Still parsed\n', 'large.md': 'x'.repeat(2 * 1024 * 1024 + 1) }); t.after(f.cleanup);
   await fs.writeFile(path.join(f.directory, 'outside.md'), '# Outside\n');
   await fs.symlink(path.join(f.directory, 'outside.md'), path.join(f.root, 'link.md'));
   await fs.symlink(f.directory, path.join(f.root, 'linked-dir'));
@@ -458,6 +458,35 @@ test('excluded paths and symlinks cannot become indexed or readable; invalid doc
   assert.equal(partialOutline.code, 1); assert.equal(partialOutline.stdout, 'Still parsed\n'); assert.match(partialOutline.stderr, /bad.md/); assert.doesNotMatch(partialOutline.stderr, /large.md/);
   assert.equal((await f.cli('sections', 'bad.md', '--debug')).json().sections[0].title, 'Still parsed');
   assert.equal((await f.cli('sections', 'link.md', '--debug')).json().error.code, 'fileNotFound');
+});
+
+test('hidden paths are indexed and resolvable unless excluded by .chromaignore', async t => {
+  const f = await fixture({ 'a.md': '# A\nSee [Guide](.claude/guide.md).\n', '.claude/guide.md': '# Claude Guide\n' }); t.after(f.cleanup);
+  const notes = await f.cli('notes', '--json');
+  assert.equal(notes.code, 0); assert.equal(notes.json().complete, true);
+  assert.deepEqual(notes.json().notes.map((n: any) => n.file), ['.claude/guide.md', 'a.md']);
+  const backlinks = await f.cli('backlinks', '.claude/guide.md', '--json');
+  assert.equal(backlinks.code, 0); assert.equal(backlinks.json().complete, true);
+  assert.equal(backlinks.json().backlinks.length, 1);
+  assert.equal(backlinks.json().backlinks[0].file, 'a.md');
+});
+
+test('diagnostics command summarizes warnings and errors without dumping document records', async t => {
+  const f = await fixture({ 'ok.md': '# Ok\n', 'bad.md': '# Bad\n{unknown}`x`\n', 'front.md': '---\na: 1\na: 2\n---\n# Front\n' }); t.after(f.cleanup);
+  const all = await f.cli('diagnostics', '--json');
+  assert.equal(all.code, 1); assert.equal(all.stderr, '');
+  const json = all.json();
+  assert.equal(json.complete, false);
+  assert.ok(json.summary.some((s: any) => s.code === 'mystSyntax' && s.count === 1 && s.files === 1));
+  assert.ok(json.summary.some((s: any) => s.code === 'invalidFrontmatter' && s.count === 1 && s.files === 1));
+  assert.equal(json.entries.length, 2);
+  const filtered = await f.cli('diagnostics', '--code', 'mystSyntax', '--json');
+  assert.equal(filtered.code, 1); assert.equal(filtered.json().entries.length, 1);
+  assert.equal(filtered.json().entries[0].file, 'bad.md');
+  const clean = await f.cli('diagnostics', 'ok.md');
+  assert.equal(clean.code, 0); assert.equal(clean.stdout, 'No diagnostics.\n');
+  const text = await f.cli('diagnostics', 'bad.md');
+  assert.equal(text.code, 1); assert.match(text.stdout, /Summary:/); assert.match(text.stdout, /bad\.md:2 \[error\] mystSyntax/);
 });
 
 test('.chromaignore uses gitignore syntax for traversal, reads and invalid configuration', async t => {

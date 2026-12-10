@@ -22,6 +22,7 @@ const selection = z.union([
 export const querySchemas = {
   'expand-directive': z.strictObject({ file, line: z.number().int().min(1).max(1000000), maxChars: z.number().int().min(1).max(200000).optional(), maxDepth: z.number().int().min(1).max(10).optional(), sourceHash: text.optional() }),
   index: z.strictObject({ rebuild: z.boolean().optional() }),
+  diagnostics: z.strictObject({ ...scope, code: text.optional() }),
   notes: z.strictObject({ unresolved: z.boolean().optional() }),
   search: z.strictObject({ tags: z.array(text).min(1).optional(), exactTag: z.boolean().optional(),
     where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
@@ -94,6 +95,20 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
   }
   switch (query.command) {
     case 'index': return envelope({ root: index.root, cacheFile: index.cacheFile, generation: index.data.generation, documentCount: documents.length, ...index.stats });
+    case 'diagnostics': {
+      const fileFilter = query.arguments.file ? index.document(query.arguments.file).file : undefined;
+      const entries = index.diagnostics.filter(d => (!fileFilter || d.file === fileFilter) && (!query.arguments.code || d.code === query.arguments.code));
+      const counts = new Map<string, { code: string; severity: Diagnostic['severity']; count: number; files: Set<string> }>();
+      for (const item of entries) {
+        const key = `${item.code}:${item.severity}`;
+        const entry = counts.get(key) ?? { code: item.code, severity: item.severity, count: 0, files: new Set<string>() };
+        entry.count++;
+        if (item.file) entry.files.add(item.file);
+        counts.set(key, entry);
+      }
+      const summary = [...counts.values()].map(entry => ({ code: entry.code, severity: entry.severity, count: entry.count, files: entry.files.size }));
+      return envelope({ ...(fileFilter ? { file: fileFilter } : {}), summary, entries }, !entries.length);
+    }
     case 'notes':
     case 'search': {
       const args = query.command === 'search' ? query.arguments : {};

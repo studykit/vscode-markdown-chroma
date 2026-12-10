@@ -5,6 +5,7 @@ import type { GenericNode, MystPlugin } from 'myst-common' with { 'resolution-mo
 import {
   documentNodes, findFolderTerm, FOLDER_GLOSSARY_CONFIG, matchFolderGlossary, parseFolderGlossaryConfig,
 } from './folder-glossary';
+import { loadPathRules, type PathRules } from './ignore-rules';
 import { parseFrontmatter } from './frontmatter';
 
 const maxDocumentBytes = 2 * 1024 * 1024;
@@ -18,10 +19,12 @@ function readProjectFile(file: string): string {
   return readFileSync(file, 'utf8');
 }
 
-function projectFile(root: string, file: string): string | undefined {
+function projectFile(root: string, file: string, rules: PathRules): string | undefined {
   const name = relative(root, file);
-  if (isAbsolute(name) || name.split(sep).some(part => part.startsWith('.') || part === 'node_modules' || part === '_build')) return;
-  return name.split(sep).join('/');
+  if (!name || isAbsolute(name) || name === '..' || name.startsWith(`..${sep}`)) return;
+  const portable = name.split(sep).join('/');
+  if (rules.excludes(portable)) return;
+  return portable;
 }
 
 function indexedAliases(aliases: string[]): GenericNode {
@@ -48,6 +51,7 @@ export function createMystFolderGlossary({ root }: MystFolderGlossaryOptions): M
     lstatSync(configPath, { throwIfNoEntry: false }) ? readProjectFile(configPath) : undefined,
   );
   if (config.error) throw new Error(config.error);
+  const pathRules = loadPathRules(projectRoot);
 
   return {
     name: 'Markdown Chroma folder glossary',
@@ -57,7 +61,7 @@ export function createMystFolderGlossary({ root }: MystFolderGlossaryOptions): M
       plugin: () => (tree, file) => {
         if (!file.path || !/\.(?:md|markdown)$/i.test(file.path)) return;
         const absolute = resolve(file.path);
-        const name = projectFile(projectRoot, absolute) ?? projectFile(requestedRoot, absolute);
+        const name = projectFile(projectRoot, absolute, pathRules) ?? projectFile(requestedRoot, absolute, pathRules);
         if (!name) return;
         const match = matchFolderGlossary(config, name);
         if (match.error) file.fail(match.error);

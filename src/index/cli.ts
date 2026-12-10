@@ -8,6 +8,7 @@ Usage: markdown-chroma <command> [file or term names] [options]
 
   mcp                       Serve MCP over stdio or HTTP (mcp --help for options)
   index                     Create/update the disk index (--rebuild to reparse all)
+  diagnostics [file]        Summarize index warnings/errors [--code diagnostic-code]
   watch                     Index saved files on changes (watch --help for options)
   notes                     List files and titles (--unresolved for unresolved references)
   search                    AND filters: --tag, --where JSON, --has-property
@@ -41,7 +42,7 @@ Sections default to a title outline. Other lists/index/search return readable te
 Reads default to raw Markdown. Titles match exactly; duplicate titles require a heading path.
 Diagnostics go to stderr; partial results exit 1. Invalid arguments exit 2.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
-Hidden paths, node_modules, _build and symlinks are excluded; .obsidian is unused.
+Paths matched by .chromaignore and symlinks are excluded; .obsidian is unused.
 
 Find the packaged MyST book glossary guide from the directory that installed Chroma.
   node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
@@ -61,7 +62,7 @@ Examples:
 `;
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
-  index: ['rebuild'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
+  index: ['rebuild'], diagnostics: ['code'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
   'read-lines': ['start', 'end', 'source-hash'],
   backlinks: ['term'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
@@ -95,7 +96,7 @@ function parseArguments(argv: string[]): Arguments {
   }
   const has = (name: string) => values.has(name);
   const oneFile = ['backlinks', 'sections', 'read-section', 'read-frontmatter', 'read-lines', 'expand-directive'].includes(command);
-  const optionalFile = ['tables', 'images', 'glossaries', 'terms', 'read-glossary'].includes(command);
+  const optionalFile = ['diagnostics', 'tables', 'images', 'glossaries', 'terms', 'read-glossary'].includes(command);
   if ((oneFile && positional.length !== 1) || (optionalFile && positional.length > 1) || (!oneFile && !optionalFile && command !== 'read-term' && positional.length)) throw new IndexError('invalidArguments', `Invalid positional arguments for ${command}. Use --help.`);
   if (command === 'read-section' && (['id', 'label', 'title', 'heading-path', 'line'].filter(has).length !== 1 || (values.get('id')?.length ?? 0) > 1)) throw new IndexError('invalidArguments', 'read-section requires exactly one --title, --heading-path, --id, --label or --line.');
   if (['tables', 'images'].includes(command) && has('section') && !positional.length) throw new IndexError('invalidArguments', '--section requires a file.');

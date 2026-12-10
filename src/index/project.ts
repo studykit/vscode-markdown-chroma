@@ -258,11 +258,11 @@ export class MarkdownIndex {
           const bib = this.bibliography(settings, file);
           const plugin = this.plugins(settings, file, plugins);
           const glossary = matchFolderGlossary(folderGlossary, file);
-          const configHash = hash(JSON.stringify([settings, config.error, bib.fingerprint, bib.diagnostics, plugin.fingerprints, plugin.diagnostics, glossary]));
+          const configHash = hash(JSON.stringify([settings, config.error, bib.fingerprint, bib.diagnostics, plugin.fingerprints, plugin.diagnostics, glossary, folderGlossary.plugins]));
           let document: DocumentIndex;
           if (cached?.sourceHash === hash(source) && cached.configHash === configHash) { document = structuredClone(cached); this.stats.reused++; }
           else {
-            document = parseIndex(file, source, settings, plugin.names, glossary); this.stats.parsed++;
+            document = parseIndex(file, source, settings, plugin.names, glossary, folderGlossary.plugins); this.stats.parsed++;
             if (config.error) document.diagnostics.push({ code: 'invalidConfig', message: config.error, file, severity: 'error' });
             document.diagnostics.push(...bib.diagnostics); document.bibliographyKeys = bib.keys;
             document.diagnostics.push(...plugin.diagnostics);
@@ -433,7 +433,7 @@ export class MarkdownIndex {
     if (path.isAbsolute(file) || /[\0\\]/.test(file)) throw new IndexError('invalidFile', 'File arguments must be root-relative paths.');
     file = path.posix.normalize(file);
     if (file === '..' || file.startsWith('../')) throw new IndexError('outsideRoot', 'File is outside the root.');
-    if (!/\.(?:md|markdown)$/i.test(file) || isExcludedIndexPath(this.root, path.resolve(this.root, file), this.cacheDirectory, this.pathRules))
+    if (!/\.(?:md|markdown)$/i.test(file) || isExcludedIndexPath(this.root, path.resolve(this.root, file), this.cacheDirectory, loadPathRules(this.root)))
       throw new IndexError('fileNotFound', `Markdown file is excluded from the root: ${file}`);
     return file;
   }
