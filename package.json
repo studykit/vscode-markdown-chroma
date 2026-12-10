@@ -2,12 +2,12 @@
   "name": "markdown-chroma",
   "displayName": "Markdown Chroma",
   "description": "Obsidian and MyST Markdown preview for VS Code, with saved-document CLI and MCP retrieval.",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "publisher": "studykit",
   "icon": "media/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/studykit/vscode-markdown-chroma.git"
+    "url": "git+https://github.com/studykit/vscode-markdown-chroma.git"
   },
   "homepage": "https://github.com/studykit/vscode-markdown-chroma#readme",
   "bugs": {
@@ -39,8 +39,8 @@
   ],
   "main": "./dist/extension.cjs",
   "bin": {
-    "markdown-chroma": "./dist/cli.cjs",
-    "markdown-chroma-mcp": "./dist/mcp.cjs"
+    "markdown-chroma": "dist/cli.cjs",
+    "markdown-chroma-mcp": "dist/mcp.cjs"
   },
   "exports": {
     "./index": {
@@ -187,7 +187,10 @@
         },
         "markdownChroma.pdf.pageSize": {
           "type": "string",
-          "enum": ["A4", "Letter"],
+          "enum": [
+            "A4",
+            "Letter"
+          ],
           "default": "A4",
           "scope": "resource",
           "description": "Paper size for Export Preview to PDF."
@@ -228,7 +231,7 @@
     "check": "npm run typecheck && npm test",
     "prepack": "npm run build",
     "vscode:prepublish": "npm run build",
-    "package": "mkdir -p artifacts && vsce package --no-dependencies --out artifacts/markdown-chroma-0.2.7.vsix",
+    "package": "mkdir -p artifacts && vsce package --no-dependencies --out artifacts/markdown-chroma-0.2.8.vsix",
     "postinstall": "node scripts/apply-dependency-patches.cjs"
   },
   "dependencies": {

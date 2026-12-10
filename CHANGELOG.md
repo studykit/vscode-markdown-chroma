@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- Split CLI help into a concise top-level command index (`markdown-chroma --help`) and per-command help (`markdown-chroma <command> --help` / `markdown-chroma help <command>`) for progressive disclosure, with `.chromaignore` and `chroma.index.yml` schema details under `index --help`.
+
 ## 0.2.7
 
 - Support ignoring project plugin roles and directives in `chroma.index.yml` (`plugins.roles` / `plugins.directives` with `ignore`) so index, list, and backlink commands complete cleanly (`complete: true`) while preserving real `mystSyntax` errors.
