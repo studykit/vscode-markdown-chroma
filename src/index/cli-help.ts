@@ -1,0 +1,326 @@
+const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --json, --debug, --help`;
+
+export const rootHelp = `Markdown Chroma — saved Markdown/MyST structure and reference index
+
+Usage: markdown-chroma <command> [arguments] [options]
+
+Commands:
+  index                     Create/update the disk index and configure exclusions/plugins
+  diagnostics [file]        Summarize index warnings and errors
+  watch                     Keep the index updated on file changes (watch --help)
+  mcp                       Serve MCP over stdio or HTTP (mcp --help)
+  notes                     List indexed files and titles
+  search                    Filter notes by tags and frontmatter properties
+  backlinks <file>          List incoming references to a document or term
+  sections <file>           List a document's section outline
+  read-section <file>       Read one section by title, heading path, ID, label, or line
+  read-lines <file>         Read exact saved source lines without refreshing the index
+  read-frontmatter <file>   Read original YAML frontmatter
+  expand-directive <file>   Expand one directive or embed at an observed line
+  tables [file]             List tables across the root or one file
+  images [file]             List image occurrences across the root or one file
+  glossaries [file]         List glossary directives across the root or one file
+  terms [file]              List term definitions across the root or one file
+  read-term                 Read term definitions by name or global ID
+  read-glossary             Read whole glossaries by owning heading or global ID
+  read                      Batch-read sections, terms, or glossaries
+
+${globalFooter}
+Output: readable text by default; --json for concise JSON; --debug for full records.
+Exit codes: 0 complete, 1 partial or error (diagnostics on stderr), 2 invalid arguments.
+Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
+
+Run "markdown-chroma <command> --help" for command options and examples.
+See "markdown-chroma index --help" for .chromaignore and chroma.index.yml.
+`;
+
+const commandHelp: Record<string, string> = {
+  index: `Usage: markdown-chroma index [--rebuild] [global options]
+
+Create or update the disk index for saved .md/.markdown files under --root.
+
+Options:
+  --rebuild   Reparse all documents instead of reusing unchanged cached records
+
+Root config files (optional):
+  .chromaignore — uses standard .gitignore syntax relative to the root (no paths
+    are excluded by default except symlinks and cache; e.g. .git/, node_modules/, _build/).
+
+  chroma.index.yml — YAML index config (version: 1; glossaries and plugins are optional):
+    version: 1
+    glossaries:
+      - include: "Glossary/*.md"
+        definitionHeading: Definition
+    plugins:
+      roles: { cite: ignore }
+      directives: { badge: ignore }
+
+Find the packaged MyST book glossary guide from the directory that installed Chroma:
+  node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
+
+${globalFooter}
+
+Examples:
+  markdown-chroma index --root ./notes
+  markdown-chroma index --rebuild --root ./notes --json
+`,
+
+  diagnostics: `Usage: markdown-chroma diagnostics [file] [--code <code>] [global options]
+
+Summarize index warnings and errors by code and list affected files/lines
+without dumping full document records.
+
+Options:
+  --code <code>   Filter by diagnostic code (e.g. mystSyntax, pluginContentNotIndexed)
+
+To suppress known project plugin warnings (pluginContentNotIndexed), add them under
+plugins.roles / plugins.directives with value "ignore" in root chroma.index.yml
+(see "markdown-chroma index --help").
+
+${globalFooter}
+
+Examples:
+  markdown-chroma diagnostics --root ./notes
+  markdown-chroma diagnostics docs/a.md --json --root ./notes
+  markdown-chroma diagnostics --code mystSyntax --root ./notes
+`,
+
+  notes: `Usage: markdown-chroma notes [--unresolved] [global options]
+
+List indexed Markdown files and their titles.
+
+Options:
+  --unresolved   Show only notes that contain unresolved references
+
+${globalFooter}
+
+Examples:
+  markdown-chroma notes --root ./notes
+  markdown-chroma notes --unresolved --json --root ./notes
+`,
+
+  search: `Usage: markdown-chroma search [--tag <tag>...] [--where <JSON>] [--has-property <name>...] [--exact-tag] [global options]
+
+Filter notes with AND semantics across tags and typed frontmatter properties.
+Requires at least one of --tag, --where, or --has-property.
+
+Options:
+  --tag <tag>             Require tag (repeatable; includes subtags unless --exact-tag)
+  --exact-tag             Match tags exactly without subtags
+  --where <JSON>          JSON object of exact property values (string, number, boolean, or null)
+  --has-property <name>   Require frontmatter property presence (repeatable)
+
+${globalFooter}
+
+Examples:
+  markdown-chroma search --tag project --where '{"status":"draft"}' --root ./notes
+  markdown-chroma search --has-property reviewed --json --root ./notes
+`,
+
+  backlinks: `Usage: markdown-chroma backlinks <file> [--term <id>] [global options]
+
+List incoming references to a root-relative document path.
+
+Options:
+  --term <id>   Restrict backlinks to one local or global term ID defined in <file>
+
+${globalFooter}
+
+Examples:
+  markdown-chroma backlinks docs/guide.md --root ./notes
+  markdown-chroma backlinks glossary.md --term term-ast --json --root ./notes
+`,
+
+  sections: `Usage: markdown-chroma sections <file> [global options]
+
+List a document's heading hierarchy. Default output is an indented title outline;
+--json returns a nested title tree.
+
+${globalFooter}
+
+Examples:
+  markdown-chroma sections guide.md --root ./notes
+  markdown-chroma sections guide.md --json --root ./notes
+`,
+
+  'read-section': `Usage: markdown-chroma read-section <file> (--title <t> | --heading-path <JSON> | --id <id> | --label <l> | --line <n>) [options]
+
+Read original saved Markdown for one section. Includes child subsections by default.
+Titles match exactly; duplicate titles require --heading-path.
+
+Options:
+  --title <title>          Exact section title
+  --heading-path <JSON>    JSON array of heading titles from top to target
+  --id <section-id>        Section ID (use "preamble" for content before the first heading)
+  --label <label>          Explicit MyST label attached to the section
+  --line <n>               1-based line number observed in grep/rg output
+  --no-children            Return only the section's own body without child subsections
+  --source-hash <hash>     Verify saved file hash (from --debug) before reading
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-section guide.md --title 'Setup' --no-children --root ./notes
+  markdown-chroma read-section guide.md --heading-path '["Setup","macOS"]' --root ./notes
+  markdown-chroma read-section guide.md --line 42 --root ./notes
+`,
+
+  'read-lines': `Usage: markdown-chroma read-lines <file> --start <n> [--end <n>] [--source-hash <hash>] [global options]
+
+Read exact saved source lines directly without refreshing or locking the index.
+Use grep/rg for literal text search, then read observed line ranges here.
+
+Options:
+  --start <n>            1-based starting line number (required)
+  --end <n>              1-based ending line number (default: start + 19, clamped at EOF)
+  --source-hash <hash>   Verify saved file hash before reading
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-lines guide.md --start 1 --end 40 --root ./notes
+`,
+
+  'read-frontmatter': `Usage: markdown-chroma read-frontmatter <file> [--source-hash <hash>] [global options]
+
+Read original YAML frontmatter including its delimiters. Returns empty output when absent.
+
+Options:
+  --source-hash <hash>   Verify saved file hash before reading
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-frontmatter guide.md --root ./notes
+`,
+
+  'expand-directive': `Usage: markdown-chroma expand-directive <file> --line <n> [options]
+
+Expand one observed directive or Obsidian embed at its opening line into readable Markdown.
+Local includes/embeds need no plugin opt-in; registered JavaScript plugins require --allow-project-plugins.
+
+Options:
+  --line <n>                1-based opening line of the directive or embed (required)
+  --max-depth <1-10>        Maximum nesting depth (default: 1)
+  --max-chars <n>           Maximum Unicode characters returned (default: 12000)
+  --source-hash <hash>      Verify saved file hash before expanding
+  --allow-project-plugins   Explicitly allow executing registered local JavaScript plugins
+
+${globalFooter}
+
+Examples:
+  markdown-chroma expand-directive guide.md --line 18 --root ./notes
+`,
+
+  tables: `Usage: markdown-chroma tables [file] [--section <section-id>] [global options]
+
+List tables across the root or within one document.
+
+Options:
+  --section <section-id>   Limit to one section (requires [file])
+
+${globalFooter}
+
+Examples:
+  markdown-chroma tables --root ./notes
+  markdown-chroma tables guide.md --section overview --json --root ./notes
+`,
+
+  images: `Usage: markdown-chroma images [file] [--section <section-id>] [global options]
+
+List image occurrences across the root or within one document.
+
+Options:
+  --section <section-id>   Limit to one section (requires [file])
+
+${globalFooter}
+
+Examples:
+  markdown-chroma images --root ./notes
+  markdown-chroma images guide.md --json --root ./notes
+`,
+
+  glossaries: `Usage: markdown-chroma glossaries [file] [global options]
+
+List MyST glossary directives across the root or within one document.
+
+${globalFooter}
+
+Examples:
+  markdown-chroma glossaries --root ./notes
+  markdown-chroma glossaries terms.md --json --root ./notes
+`,
+
+  terms: `Usage: markdown-chroma terms [file] [--glossary <id>] [--name <name>] [--reviewed true|false] [global options]
+
+List glossary and folder-glossary term definitions.
+
+Options:
+  --glossary <id>         Filter by glossary global ID
+  --name <name>           Filter by exact normalized canonical name or alias
+  --reviewed true|false   Filter folder-glossary terms by review state
+
+${globalFooter}
+
+Examples:
+  markdown-chroma terms --root ./notes
+  markdown-chroma terms --reviewed false --root ./notes
+`,
+
+  'read-term': `Usage: markdown-chroma read-term <name...> [--file <file>] [--source-hash <hash>] [global options]
+   or: markdown-chroma read-term --id <id>... [--source-hash <hash>] [global options]
+
+Read term definitions by canonical/alias/Korean/former name or by global IDs.
+
+Options:
+  --file <file>          Narrow name-based lookup to one root-relative file
+  --id <id>              Global term ID from "terms" (repeatable; mutually exclusive with names)
+  --source-hash <hash>   Verify saved file hash before reading
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-term 'AST' 'MyST Markdown' --root ./notes
+  markdown-chroma read-term --id 'glossary.md#term-ast' --root ./notes
+`,
+
+  'read-glossary': `Usage: markdown-chroma read-glossary <file> (--title <title> | --heading-path <JSON>) [global options]
+   or: markdown-chroma read-glossary --id <id>... [global options]
+
+Read whole glossary directives by owning section heading or by global IDs.
+
+Options:
+  --title <title>         Exact owning section title
+  --heading-path <JSON>   JSON array of owning heading titles
+  --id <id>               Global glossary ID from "glossaries" (repeatable)
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-glossary terms.md --title 'Authoring terms' --root ./notes
+  markdown-chroma read-glossary --id 'terms.md#glossary-1' --root ./notes
+`,
+
+  read: `Usage: markdown-chroma read --select <JSON> [--max-chars <n>] [global options]
+   or: markdown-chroma read --id <id>... [global options]
+
+Batch-read sections, terms, or glossaries in request order. Overlapping saved source
+ranges are merged and returned once. Sections return their own body unless
+"includeChildren": true is set in the selection object.
+
+Options:
+  --select <JSON>    JSON array of 1–100 selection objects (section or term)
+  --max-chars <n>    Unicode character budget (default: 12000); oversized groups are omitted
+  --id <id>          Global term/glossary ID (repeatable; mutually exclusive with --select)
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read --select '[{"kind":"section","file":"guide.md","title":"Setup"},{"kind":"term","name":"AST"}]' --root ./notes
+  markdown-chroma read --id 'a.md#term-ast' --id 'b.md#glossary-1' --root ./notes
+`,
+};
+
+export function formatHelp(command?: string): string {
+  return (command && commandHelp[command]) || rootHelp;
+}

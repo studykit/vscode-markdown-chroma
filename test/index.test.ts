@@ -514,3 +514,29 @@ test('{src} labels are indexed as references and resolve to local and cross-file
   assert.deepEqual(references.map(item => item.resolution?.file ?? null), ['a.md', 'b.md', null]);
   assert.equal(f.index.document('a.md').diagnostics.some(item => /unknown role/.test(item.message)), false);
 });
+
+test('CLI supports progressive per-command --help output', async () => {
+  const run = async (...args: string[]) => {
+    let stdout = '', stderr = '';
+    const code = await runCli(args, { stdout: v => { stdout += v; }, stderr: v => { stderr += v; } });
+    return { code, stdout, stderr };
+  };
+  const root = await run('--help');
+  assert.equal(root.code, 0); assert.equal(root.stderr, '');
+  assert.match(root.stdout, /markdown-chroma <command> --help/);
+  assert.doesNotMatch(root.stdout, /definitionHeading:/);
+  const indexHelp = await run('index', '--help');
+  assert.equal(indexHelp.code, 0);
+  assert.match(indexHelp.stdout, /chroma\.index\.yml/);
+  assert.match(indexHelp.stdout, /\.chromaignore/);
+  assert.match(indexHelp.stdout, /plugins:/);
+  assert.equal((await run('help', 'index')).stdout, indexHelp.stdout);
+  const diagHelp = await run('diagnostics', '--help');
+  assert.equal(diagHelp.code, 0);
+  assert.match(diagHelp.stdout, /--code <code>/);
+  assert.match(diagHelp.stdout, /chroma\.index\.yml/);
+  const sectionHelp = await run('read-section', '--help');
+  assert.equal(sectionHelp.code, 0);
+  assert.match(sectionHelp.stdout, /--heading-path/);
+  assert.match(sectionHelp.stdout, /--no-children/);
+});

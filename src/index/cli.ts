@@ -1,79 +1,8 @@
 import { IndexService, errorRecord, type IndexQuery, type QueryCommand } from './query';
 import { IndexError, SCHEMA_VERSION } from './types';
 import { formatCliResult, formatCliError, presentResult, presentError, retrievalStatus } from './presentation';
+import { formatHelp } from './cli-help';
 
-const help = `Markdown Chroma — saved Markdown/MyST structure and reference index
-
-Usage: markdown-chroma <command> [file or term names] [options]
-
-  mcp                       Serve MCP over stdio or HTTP (mcp --help for options)
-  index                     Create/update the disk index (--rebuild to reparse all)
-  diagnostics [file]        Summarize index warnings/errors [--code diagnostic-code]
-  watch                     Index saved files on changes (watch --help for options)
-  notes                     List files and titles (--unresolved for unresolved references)
-  search                    AND filters: --tag, --where JSON, --has-property
-  backlinks <file>           Incoming references (--term local-or-global-id)
-  sections <file>            List titles as an outline; --json returns a title tree
-  read-section <file>        --title OR --heading-path OR --id OR --label OR --line
-  read-lines <file>          Read source --start line [--end line]; default 20 lines
-  expand-directive <file>    Expand one observed opening --line; --max-depth/--max-chars
-  read-frontmatter <file>    Read original YAML frontmatter, including delimiters
-  tables [file]              List tables [--section section-id with file]
-  images [file]              List image occurrences [--section section-id with file]
-  glossaries [file]          List glossary directives across the root or one file
-  terms [file]              List definitions [--glossary id] [--name exact-name] [--reviewed true|false]
-  read-term <name...>        Read definitions, optionally limited by --file
-  read-term --id <id>...     Read selected definitions by global IDs
-  read-glossary <file>       Read a glossary by its owning --title or --heading-path
-  read-glossary --id <id>... Read selected whole glossaries by global IDs
-  read --id <id>...          Read mixed term/glossary selections in input order
-  read --select <JSON>       Read sections/terms by titles/names; --max-chars budget
-
-Global: --root <directory> (default: cwd), --cache-dir <directory>, --help
-Expansion: --allow-project-plugins explicitly enables registered JavaScript code
-Output: text by default; --json for concise retrieval JSON; --debug for full records
-Reads:  --no-children for read-section's own body
-        --source-hash <hash> to verify a saved read (hash from sections --debug)
-Batch:  --select accepts 1–100 section/term choices; sections default to own body
-        --max-chars defaults to 12000 Unicode characters; oversized groups are omitted
-Search: repeated --tag/--has-property; --exact-tag excludes subtags
-Line reads do not require or refresh the structural index. Use grep/rg for text search.
-Sections default to a title outline. Other lists/index/search return readable text.
-Reads default to raw Markdown. Titles match exactly; duplicate titles require a heading path.
-Diagnostics go to stderr; partial results exit 1. Invalid arguments exit 2.
-Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
-Symlinks, the cache directory, and paths matched by .chromaignore are excluded; .obsidian is unused.
-
-Root config files (optional):
-  .chromaignore — uses standard .gitignore syntax relative to the root (no paths
-    are excluded by default except symlinks and cache; e.g. .git/, node_modules/, _build/).
-
-  chroma.index.yml — YAML index config (version: 1; glossaries and plugins are optional):
-    version: 1
-    glossaries:
-      - include: "Glossary/*.md"
-        definitionHeading: Definition
-    plugins:
-      roles: { cite: ignore }
-      directives: { badge: ignore }
-
-Find the packaged MyST book glossary guide from the directory that installed Chroma.
-  node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
-
-Examples:
-  markdown-chroma index --root ./notes
-  markdown-chroma diagnostics --root ./notes
-  markdown-chroma sections guide.md --root ./notes
-  markdown-chroma read-section guide.md --title 'Setup' --no-children --root ./notes
-  markdown-chroma read-section guide.md --heading-path '["Setup","macOS"]' --root ./notes
-  markdown-chroma search --tag project --where '{"status":"draft"}' --root ./notes
-  markdown-chroma read-section guide.md --line 42 --root ./notes
-  markdown-chroma terms --root ./notes
-  markdown-chroma read-term 'AST' 'MyST Markdown' --root ./notes
-  markdown-chroma read-glossary terms.md --title 'Authoring terms' --root ./notes
-  markdown-chroma read --id 'a.md#term-ast' --id 'b.md#glossary-1'
-  markdown-chroma read --select '[{"kind":"section","file":"guide.md","title":"Setup"},{"kind":"term","name":"AST"}]'
-`;
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
   index: ['rebuild'], diagnostics: ['code'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
@@ -88,7 +17,10 @@ const repeated = new Set(['id', 'tag', 'has-property']);
 interface Arguments { command: string; positional: string[]; values: Map<string, string[]> }
 function parseArguments(argv: string[]): Arguments {
   const end = argv.indexOf('--'), options = end < 0 ? argv : argv.slice(0, end);
-  if (!argv.length || options.includes('--help') || options.includes('-h')) return { command: 'help', positional: [], values: new Map() };
+  if (!argv.length || argv[0] === '--help' || argv[0] === '-h') return { command: 'help', positional: [], values: new Map() };
+  if (argv[0] === 'help') return { command: 'help', positional: argv[1] && commands[argv[1]] ? [argv[1]] : [], values: new Map() };
+  if (options.includes('--help') || options.includes('-h'))
+    return { command: 'help', positional: commands[argv[0]] ? [argv[0]] : [], values: new Map() };
   const command = argv[0]; if (!commands[command]) throw new IndexError('invalidArguments', `Unknown command: ${command}. Use --help.`);
   const allowed = new Set(['root', 'cache-dir', 'json', 'debug', ...commands[command]]);
   const values = new Map<string, string[]>(); const positional: string[] = [];
@@ -130,7 +62,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
   let parsed: Arguments | undefined;
   try {
     parsed = parseArguments(argv);
-    if (parsed.command === 'help') { io.stdout(help); return 0; }
+    if (parsed.command === 'help') { io.stdout(formatHelp(parsed.positional[0])); return 0; }
     const { command, positional, values } = parsed;
     const get = (name: string) => values.get(name)?.[0]; const has = (name: string) => values.has(name);
     let where: Record<string, string | number | boolean | null> = {};
