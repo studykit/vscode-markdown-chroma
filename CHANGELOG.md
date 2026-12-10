@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- Support ignoring project plugin roles and directives in `chroma.index.yml` (`plugins.roles` / `plugins.directives` with `ignore`) so index, list, and backlink commands complete cleanly (`complete: true`) while preserving real `mystSyntax` errors.
+- Add `markdown-chroma diagnostics [file] [--code <code>]` to summarize index warnings and errors without dumping full document records.
+- Remove built-in default path exclusions (`.*`, `node_modules`, `_build`); exclude paths explicitly through `.chromaignore` (symlinks and cache directories remain excluded).
+- Document `chroma.index.yml` schema, `.chromaignore` usage, and `diagnostics` in `markdown-chroma --help`.
+
 ## 0.2.5
 
 - Add **Markdown Chroma: Export Preview to PDF**. It renders the document exactly as Preview does, including unsaved edits, embeds, math, and Mermaid diagrams, and prints with a light theme through an installed Chrome, Edge, Chromium, or Brave. `markdownChroma.pdf.browserPath` and `markdownChroma.pdf.pageSize` configure the browser and paper size.
