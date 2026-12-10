@@ -248,7 +248,7 @@ Confirmed names do not produce unknown role/directive errors. Unknown names and 
 
 Plugins can generate headings, terms, images, or references that are absent from saved Markdown. Structural lists, searches, and backlinks report `complete: false` with a short explanation when plugin output may affect them. Explicit source reads still return the original Markdown and ignore this generation limitation; name-only term reads retain project-wide completeness. Configuration or inspection failures remain relevant. Use `markdown-chroma diagnostics` (or `--debug`) to inspect `pluginContentNotIndexed`, `pluginDefinitionsUnavailable`, and actual `mystSyntax` diagnostics without dumping full document records.
 
-To ignore known project plugin roles or directives that do not affect the index, declare them in `chroma.index.yml` at the root:
+To ignore known project plugin roles or directives that do not affect the index, or configure link-check rules (`ignoreAnchors`, `excludeOutgoing`), declare them in `chroma.index.yml` at the root:
 
 ```yaml
 version: 1
@@ -257,7 +257,14 @@ plugins:
     cite: ignore
   directives:
     badge: ignore
+check:
+  ignoreAnchors:
+    - "^fb-"
+  excludeOutgoing:
+    - "docs/archive/**"
 ```
+
+Run `markdown-chroma check --root . --no-cache --json` in CI or tests to validate links, directory links, anchors, and MyST `{term}`/`{ref}` references without writing cache files. Use `markdown-chroma backlinks <file#anchor> --json` to query incoming references to a specific heading or label.
 
 Ignored names suppress `pluginContentNotIndexed` and unknown role/directive diagnostics so index, list, and backlink commands complete cleanly (`complete: true`). Unlisted names and typos still produce `mystSyntax` errors.
 

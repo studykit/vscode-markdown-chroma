@@ -540,3 +540,49 @@ test('CLI supports progressive per-command --help output', async () => {
   assert.match(sectionHelp.stdout, /--heading-path/);
   assert.match(sectionHelp.stdout, /--no-children/);
 });
+
+test('check validates directory links, ignoreAnchors, excludeOutgoing, --include, --no-cache and backlinks #anchor', async t => {
+  const f = await fixture({
+    'chroma.index.yml': 'version: 1\ncheck:\n  ignoreAnchors:\n    - "^fb-"\n  excludeOutgoing:\n    - "docs/archive/**"\n',
+    'docs/inbox/item.md': '# Item\n',
+    'docs/archive/old.md': '# Old\nSee [Broken](does-not-exist.md).\n',
+    '.aide/guide/organizer.md': '# Organizer\n\n## Before Delegating\nRule body.\n\n## Other\nOther body.\n',
+    'docs/guide.md': [
+      '# Guide',
+      'Dir link: [Inbox](inbox/) and [Archive](archive/old.md).',
+      'Feedback anchor: [FB](inbox/item.md#fb-20261206-1848).',
+      'Section ref: [Before](../.aide/guide/organizer.md#before-delegating) and [Other](../.aide/guide/organizer.md#other).',
+      'Term ref: [Term](terms.md#term-ast).',
+    ].join('\n') + '\n',
+    'docs/terms.md': '# Terms\n\n:::{glossary}\nAST\n: Abstract syntax tree.\n:::\n',
+  }); t.after(f.cleanup);
+  const emptyCache = path.join(f.directory, 'unused-cache');
+  const clean = await runCli(['check', '--root', f.root, '--cache-dir', emptyCache, '--no-cache', '--include', 'docs/**', '--include', '.aide/guide/**', '--json'], {
+    stdout: () => {}, stderr: () => {},
+  });
+  assert.equal(clean, 0);
+  await assert.rejects(fs.stat(emptyCache), { code: 'ENOENT' });
+
+  // Anchor-filtered backlinks via file#anchor
+  const bl = await f.cli('backlinks', '.aide/guide/organizer.md#before-delegating', '--json');
+  assert.equal(bl.code, 0);
+  const blData = bl.json();
+  assert.equal(blData.complete, true);
+  assert.equal(blData.anchor, 'before-delegating');
+  assert.equal(blData.backlinks.length, 1);
+  assert.equal(blData.backlinks[0].file, 'docs/guide.md');
+  assert.match(blData.backlinks[0].text, /#before-delegating/);
+
+  // Broken directory anchor, missing file, and missing heading fail with exit 1
+  await f.write('docs/broken.md', '# Broken\n[DirAnchor](inbox/#nope) [Missing](missing.md) [BadAnchor](inbox/item.md#nope)\n');
+  const bad = await f.cli('check', '--no-cache', '--json');
+  assert.equal(bad.code, 1);
+  const badData = bad.json();
+  assert.equal(badData.complete, false);
+  assert.equal(badData.brokenCount, 3);
+  assert.deepEqual(badData.broken.map((b: any) => [b.kind, b.status]).sort(), [
+    ['anchor', 'missing'],
+    ['anchor', 'missing'],
+    ['file', 'missing'],
+  ]);
+});

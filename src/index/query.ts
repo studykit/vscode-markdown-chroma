@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { Minimatch } from 'minimatch';
 import { matchesTermName } from './terms';
 import { MarkdownIndex, unresolved } from './project';
 import { readBatch } from './batch';
@@ -22,13 +23,19 @@ const selection = z.union([
 export const querySchemas = {
   'expand-directive': z.strictObject({ file, line: z.number().int().min(1).max(1000000), maxChars: z.number().int().min(1).max(200000).optional(), maxDepth: z.number().int().min(1).max(10).optional(), sourceHash: text.optional() }),
   index: z.strictObject({ rebuild: z.boolean().optional() }),
+  check: z.strictObject({
+    include: z.array(text).min(1).optional(),
+    exclude: z.array(text).min(1).optional(),
+    excludeOutgoing: z.array(text).min(1).optional(),
+    ignoreAnchors: z.array(text).min(1).optional(),
+  }),
   diagnostics: z.strictObject({ ...scope, code: text.optional() }),
   notes: z.strictObject({ unresolved: z.boolean().optional() }),
   search: z.strictObject({ tags: z.array(text).min(1).optional(), exactTag: z.boolean().optional(),
     where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     hasProperty: z.array(text).min(1).optional(),
   }).refine(value => !!(value.tags?.length || value.hasProperty?.length || value.where !== undefined), 'At least one tag or property filter is required'),
-  backlinks: z.strictObject({ file, term: text.optional() }),
+  backlinks: z.strictObject({ file, term: text.optional(), anchor: text.optional() }),
   sections: z.strictObject({ file }),
   'read-section': z.strictObject(sectionFields).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line'),
   'read-lines': z.strictObject({ file, startLine: z.number().int().min(1).max(1000000), endLine: z.number().int().min(1).max(1000000).optional(), sourceHash: text.optional() })
@@ -61,7 +68,9 @@ export type QueryResult = Awaited<ReturnType<typeof executeQuery>> | Awaited<Ret
 export class IndexService {
   private readonly index: MarkdownIndex;
   private pending: Promise<unknown> = Promise.resolve();
-  constructor(root?: string, cacheDirectory?: string, private readonly expansionOptions: ExpansionOptions = {}) { this.index = new MarkdownIndex(root, cacheDirectory); }
+  constructor(root?: string, cacheDirectory?: string, private readonly expansionOptions: ExpansionOptions & { noCache?: boolean } = {}) {
+    this.index = new MarkdownIndex(root, cacheDirectory, { noCache: expansionOptions.noCache });
+  }
   get root() { return this.index.root; }
   get cacheFile() { return this.index.cacheFile; }
   execute(query: IndexQuery, options: { signal?: AbortSignal } = {}): Promise<QueryResult> {
@@ -95,6 +104,42 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
   }
   switch (query.command) {
     case 'index': return envelope({ root: index.root, cacheFile: index.cacheFile, generation: index.data.generation, documentCount: documents.length, ...index.stats });
+    case 'check': {
+      const glob = (pattern: string) => new Minimatch(pattern.replace(/^\.\//, ''), { platform: 'linux', dot: true, nonegate: true, nocomment: true, nobrace: true, noext: true });
+      const includes = query.arguments.include?.map(glob);
+      const excludes = query.arguments.exclude?.map(glob) ?? [];
+      const excludeOutgoing = [...index.checkConfig.excludeOutgoing, ...(query.arguments.excludeOutgoing ?? [])].map(glob);
+      const ignoreAnchors = [...index.checkConfig.ignoreAnchors, ...(query.arguments.ignoreAnchors ?? [])].map(pattern => {
+        try { return new RegExp(pattern); }
+        catch { throw new IndexError('invalidArguments', `Invalid --ignore-anchor regular expression: ${pattern}`); }
+      });
+      const inScope = (file: string) => (!includes || includes.some(m => m.match(file))) && !excludes.some(m => m.match(file));
+      const checked = documents.filter(document => inScope(document.file) && !excludeOutgoing.some(m => m.match(document.file)));
+      const broken: { file: string; line: number; column: number; target: string; fragment?: string; kind: string; status: string; raw: string; message: string }[] = [];
+      for (const document of checked) {
+        for (const ref of document.outgoing) {
+          if (!unresolved(ref)) continue;
+          const status = ref.resolution?.status ?? 'missing';
+          const fragmentStatus = ref.resolution?.fragmentStatus;
+          if (status === 'found' && ref.fragment !== null && fragmentStatus === 'missing') {
+            const decoded = (() => { try { return decodeURIComponent(ref.fragment!); } catch { return ref.fragment!; } })();
+            if (ignoreAnchors.some(pattern => pattern.test(decoded))) continue;
+          }
+          const isAnchor = status === 'found' && !!fragmentStatus;
+          const kind = isAnchor ? 'anchor' : ref.kind === 'link' ? 'file' : ref.kind;
+          const reason = isAnchor ? `Target anchor #${ref.fragment} is ${fragmentStatus}`
+            : `Target ${ref.target || ref.raw} is ${status}`;
+          broken.push({
+            file: document.file, line: ref.startLine, column: ref.column, target: ref.target,
+            ...(ref.fragment !== null ? { fragment: ref.fragment } : {}),
+            kind, status: isAnchor ? fragmentStatus! : status, raw: ref.raw, message: reason,
+          });
+        }
+      }
+      const checkedFilesSet = new Set(checked.map(d => d.file));
+      const hasDiagnostics = index.data.diagnostics.length > 0 || checked.some(d => d.diagnostics.length > 0);
+      return envelope({ checkedFiles: checked.length, brokenCount: broken.length, broken }, !broken.length && !hasDiagnostics && (!includes || checkedFilesSet.size >= 0));
+    }
     case 'diagnostics': {
       const fileFilter = query.arguments.file ? index.document(query.arguments.file).file : undefined;
       const entries = index.diagnostics.filter(d => (!fileFilter || d.file === fileFilter) && (!query.arguments.code || d.code === query.arguments.code));
@@ -143,8 +188,15 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
       return envelope({ file: document.file, section, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
     }
     case 'backlinks': {
-      const document = index.document(query.arguments.file);
-      return envelope({ file: document.file, backlinks: index.backlinks(document, query.arguments.term) });
+      let targetFile = query.arguments.file;
+      let anchor = query.arguments.anchor;
+      if (anchor === undefined && targetFile.includes('#') && !documents.some(d => d.file === targetFile)) {
+        const hashIndex = targetFile.indexOf('#');
+        anchor = targetFile.slice(hashIndex + 1);
+        targetFile = targetFile.slice(0, hashIndex);
+      }
+      const document = index.document(targetFile);
+      return envelope({ file: document.file, ...(anchor !== undefined ? { anchor } : {}), backlinks: index.backlinks(document, query.arguments.term, anchor) });
     }
     case 'tables':
     case 'images': {

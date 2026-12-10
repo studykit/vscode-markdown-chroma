@@ -9,6 +9,7 @@ export interface SectionOutline { title: string; id?: string; children?: Section
 /** Full Node/debug results retain snapshot diagnostics; retrieval status follows the requested scope. */
 export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   const all = result.diagnostics ?? [];
+  if ('broken' in result && 'checkedFiles' in result) return { complete: result.complete, diagnostics: all, issues: [] };
   if ('summary' in result && 'entries' in result) return { complete: result.complete, diagnostics: result.entries, issues: [] };
   if ('expansion' in result) return { complete: result.complete, diagnostics: all, issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
   const globalTermSelection = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
@@ -99,6 +100,11 @@ const list = (rows: string[], empty: string) => rows.length ? rows.map(row => `-
 /** Text output for the CLI; MCP keeps its structured retrieval responses. */
 export function formatCliResult(result: QueryResult): string {
   if ('documentCount' in result) return `Indexed ${result.documentCount} documents${result.complete ? '' : ' (partial)'}.\n`;
+  if ('broken' in result && 'checkedFiles' in result) {
+    if (!result.broken.length) return `Checked ${result.checkedFiles} ${result.checkedFiles === 1 ? 'file' : 'files'}. No broken links found.\n`;
+    const rows = result.broken.map(item => `- ${display(item.file)}:${item.line} [${item.kind}] ${display(item.raw)} — ${display(item.message)}\n`).join('');
+    return `${rows}Checked ${result.checkedFiles} ${result.checkedFiles === 1 ? 'file' : 'files'}: ${result.brokenCount} broken ${result.brokenCount === 1 ? 'reference' : 'references'}.\n`;
+  }
   if ('summary' in result && 'entries' in result) {
     if (!result.entries.length) return 'No diagnostics.\n';
     const head = result.summary.map(item => `- ${display(item.code)} (${item.severity}): ${item.count}${item.files ? ` in ${item.files} ${item.files === 1 ? 'file' : 'files'}` : ''}\n`).join('');
@@ -171,6 +177,7 @@ const presentSelection = (selection: ReadSelection) => {
 export function presentResult(result: QueryResult, query?: IndexQuery): Record<string, unknown> & { complete: boolean } {
   let data: Record<string, unknown>;
   if ('documentCount' in result) data = { documents: result.documentCount };
+  else if ('broken' in result && 'checkedFiles' in result) data = { checkedFiles: result.checkedFiles, brokenCount: result.brokenCount, broken: result.broken };
   else if ('summary' in result && 'entries' in result) data = {
     ...(result.file ? { file: result.file } : {}),
     summary: result.summary,
@@ -181,6 +188,7 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   else if ('expansion' in result) data = { file: result.file, line: result.line, directive: result.directive, content: result.content, sources: result.sources };
   else if ('content' in result) data = { file: result.file, content: result.content };
   else if ('backlinks' in result) data = { file: result.file,
+    ...('anchor' in result && result.anchor !== undefined ? { anchor: result.anchor } : {}),
     backlinks: result.backlinks.map(link => ({ ...location(link), kind: link.kind, text: link.raw })) };
   else if ('tables' in result) data = { tables: result.tables.map(table => ({ ...location(table),
     ...(table.caption ? { caption: table.caption } : {}), ...(table.headers?.length ? { headers: table.headers } : {}),

@@ -1,4 +1,4 @@
-const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --json, --debug, --help`;
+const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --no-cache, --json, --debug, --help`;
 
 export const rootHelp = `Markdown Chroma — saved Markdown/MyST structure and reference index
 
@@ -6,12 +6,13 @@ Usage: markdown-chroma <command> [arguments] [options]
 
 Commands:
   index                     Create/update the disk index and configure exclusions/plugins
+  check                     Check broken links, anchors, and MyST references
   diagnostics [file]        Summarize index warnings and errors
   watch                     Keep the index updated on file changes (watch --help)
   mcp                       Serve MCP over stdio or HTTP (mcp --help)
   notes                     List indexed files and titles
   search                    Filter notes by tags and frontmatter properties
-  backlinks <file>          List incoming references to a document or term
+  backlinks <file[#anchor]> List incoming references to a document, anchor, or term
   sections <file>           List a document's section outline
   read-section <file>       Read one section by title, heading path, ID, label, or line
   read-lines <file>         Read exact saved source lines without refreshing the index
@@ -54,6 +55,9 @@ Root config files (optional):
     plugins:
       roles: { cite: ignore }
       directives: { badge: ignore }
+    check:
+      ignoreAnchors: ["^fb-"]
+      excludeOutgoing: ["docs/archive/**"]
 
 Find the packaged MyST book glossary guide from the directory that installed Chroma:
   node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
@@ -63,6 +67,27 @@ ${globalFooter}
 Examples:
   markdown-chroma index --root ./notes
   markdown-chroma index --rebuild --root ./notes --json
+`,
+
+  check: `Usage: markdown-chroma check [--include <glob>...] [--exclude <glob>...] [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...] [global options]
+
+Check Markdown/MyST links, directory links, anchors, and {term}/{ref} references.
+Exits 0 when no broken references or index errors are found, 1 otherwise.
+
+Options:
+  --include <glob>           Limit checked files to root-relative glob(s) (repeatable)
+  --exclude <glob>           Exclude files from checking (repeatable)
+  --exclude-outgoing <glob>  Skip outgoing link checks for matching files while keeping them as valid link targets (repeatable)
+  --ignore-anchor <regex>    Ignore missing #anchor fragments matching regex (repeatable)
+
+Defaults for ignoreAnchors and excludeOutgoing can also be set under check: in chroma.index.yml.
+Use --no-cache in CI/tests to run purely in memory without writing cache files.
+
+${globalFooter}
+
+Examples:
+  markdown-chroma check --root . --no-cache --json
+  markdown-chroma check --include "docs/**" --exclude-outgoing "docs/archive/**" --ignore-anchor "^fb-" --root .
 `,
 
   diagnostics: `Usage: markdown-chroma diagnostics [file] [--code <code>] [global options]
@@ -117,17 +142,19 @@ Examples:
   markdown-chroma search --has-property reviewed --json --root ./notes
 `,
 
-  backlinks: `Usage: markdown-chroma backlinks <file> [--term <id>] [global options]
+  backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor>] [--term <id>] [global options]
 
-List incoming references to a root-relative document path.
+List incoming references to a root-relative document path, heading/label anchor, or term.
 
 Options:
-  --term <id>   Restrict backlinks to one local or global term ID defined in <file>
+  --anchor <anchor>   Restrict backlinks to one heading slug, label, or fragment (or pass file#anchor)
+  --term <id>         Restrict backlinks to one local or global term ID defined in <file>
 
 ${globalFooter}
 
 Examples:
   markdown-chroma backlinks docs/guide.md --root ./notes
+  markdown-chroma backlinks docs/guide.md#setup --json --root ./notes
   markdown-chroma backlinks glossary.md --term term-ast --json --root ./notes
 `,
 

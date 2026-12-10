@@ -5,15 +5,15 @@ import { formatHelp } from './cli-help';
 
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
-  index: ['rebuild'], diagnostics: ['code'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
+  index: ['rebuild'], check: ['include', 'exclude', 'exclude-outgoing', 'ignore-anchor'], diagnostics: ['code'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
   'read-lines': ['start', 'end', 'source-hash'],
-  backlinks: ['term'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
+  backlinks: ['term', 'anchor'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
   tables: ['section'], images: ['section'], glossaries: [], terms: ['glossary', 'name', 'reviewed'],
   'read-term': ['id', 'file', 'source-hash'], 'read-glossary': ['id', 'title', 'heading-path'], read: ['id', 'select', 'max-chars'],
 };
-const flags = new Set(['help', 'json', 'debug', 'rebuild', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins']);
-const repeated = new Set(['id', 'tag', 'has-property']);
+const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins']);
+const repeated = new Set(['id', 'tag', 'has-property', 'include', 'exclude', 'exclude-outgoing', 'ignore-anchor']);
 interface Arguments { command: string; positional: string[]; values: Map<string, string[]> }
 function parseArguments(argv: string[]): Arguments {
   const end = argv.indexOf('--'), options = end < 0 ? argv : argv.slice(0, end);
@@ -22,7 +22,7 @@ function parseArguments(argv: string[]): Arguments {
   if (options.includes('--help') || options.includes('-h'))
     return { command: 'help', positional: commands[argv[0]] ? [argv[0]] : [], values: new Map() };
   const command = argv[0]; if (!commands[command]) throw new IndexError('invalidArguments', `Unknown command: ${command}. Use --help.`);
-  const allowed = new Set(['root', 'cache-dir', 'json', 'debug', ...commands[command]]);
+  const allowed = new Set(['root', 'cache-dir', 'no-cache', 'json', 'debug', ...commands[command]]);
   const values = new Map<string, string[]>(); const positional: string[] = [];
   for (let i = 1; i < argv.length; i++) {
     const argument = argv[i];
@@ -72,9 +72,9 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       if (!where || Array.isArray(where) || typeof where !== 'object' || Object.values(where).some(v => v !== null && !['string', 'number', 'boolean'].includes(typeof v))) throw new IndexError('invalidArguments', '--where values must be strings, numbers, booleans or null.');
     }
     const queryArguments: Record<string, unknown> = {};
-    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth' };
+    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors' };
     for (const [name, list] of values) {
-      if (['root', 'cache-dir', 'json', 'debug', 'where', 'no-children', 'allow-project-plugins'].includes(name)) continue;
+      if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'where', 'no-children', 'allow-project-plugins'].includes(name)) continue;
       const key = name === 'id' ? (command === 'read-section' ? 'id' : 'ids') : mapping[name] ?? name;
       if (name === 'heading-path' || name === 'select') {
         try { queryArguments[key] = JSON.parse(list[0]); }
@@ -90,7 +90,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     if (has('where')) queryArguments.where = where;
     if (has('no-children')) queryArguments.includeChildren = false;
     if (positional.length) queryArguments[command === 'read-term' ? 'names' : 'file'] = command === 'read-term' ? positional : positional[0];
-    const service = new IndexService(get('root'), get('cache-dir'), { allowProjectPlugins: has('allow-project-plugins') });
+    const service = new IndexService(get('root'), get('cache-dir'), { allowProjectPlugins: has('allow-project-plugins'), noCache: has('no-cache') });
     const query = { command: command as QueryCommand, arguments: queryArguments } as IndexQuery;
     const result = await service.execute(query), status = retrievalStatus(result, query);
     if (has('debug')) for (const diagnostic of result.diagnostics ?? []) io.stderr(`${diagnostic.file ?? '.'}${diagnostic.line ? ':' + diagnostic.line : ''}: ${diagnostic.code}: ${diagnostic.message}\n`);

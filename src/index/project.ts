@@ -35,14 +35,19 @@ export class MarkdownIndex {
   readonly cacheFile: string;
   data!: ProjectIndex;
   private files = new Set<string>();
+  private directories = new Set<string>();
   private pathRules = PathRules.none();
   private scanDiagnostics: Diagnostic[] = [];
   private normalizedFiles = new Map<string, string[]>();
+  private normalizedDirectories = new Map<string, string[]>();
   private readonly cacheDirectory: string;
+  private readonly noCache: boolean;
+  private indexConfig = parseFolderGlossaryConfig(undefined);
   private names = new Map<string, string[]>();
   stats = { parsed: 0, reused: 0, removed: 0 };
 
-  constructor(root = process.cwd(), cacheDirectory = defaultCacheDirectory()) {
+  constructor(root = process.cwd(), cacheDirectory = defaultCacheDirectory(), options: { noCache?: boolean } = {}) {
+    this.noCache = !!options.noCache;
     try {
       this.root = fs.realpathSync(path.resolve(root));
       if (!fs.statSync(this.root).isDirectory()) throw new Error('Not a directory.');
@@ -60,6 +65,7 @@ export class MarkdownIndex {
   }
   get complete() { return !this.data.diagnostics.length && !this.data.documents.some(d => d.diagnostics.length); }
   get diagnostics() { return [...this.data.diagnostics, ...this.data.documents.flatMap(d => d.diagnostics)]; }
+  get checkConfig() { return this.indexConfig.check; }
 
   private scan(directory: string, cacheDirectory = this.cacheDirectory): void {
     let entries: fs.Dirent[];
@@ -69,8 +75,9 @@ export class MarkdownIndex {
       const absolute = path.join(directory, entry.name);
       // Custom caches inside the root are never indexed as source files.
       if (entry.isSymbolicLink() || isExcludedIndexPath(this.root, absolute, cacheDirectory, this.pathRules, entry.isDirectory())) continue;
-      if (entry.isDirectory()) this.scan(absolute, cacheDirectory);
-      else if (entry.isFile()) this.files.add(portable(path.relative(this.root, absolute)));
+      const relative = portable(path.relative(this.root, absolute));
+      if (entry.isDirectory()) { this.directories.add(relative); this.scan(absolute, cacheDirectory); }
+      else if (entry.isFile()) this.files.add(relative);
     }
   }
 
@@ -229,9 +236,9 @@ export class MarkdownIndex {
   }
 
   async refresh(rebuild = false, signal?: AbortSignal): Promise<void> {
-    const release = await this.lock(signal);
+    const release = this.noCache ? () => {} : await this.lock(signal);
     try {
-      this.files.clear(); this.scanDiagnostics = []; this.stats = { parsed: 0, reused: 0, removed: 0 };
+      this.files.clear(); this.directories.clear(); this.scanDiagnostics = []; this.stats = { parsed: 0, reused: 0, removed: 0 };
       this.pathRules = loadPathRules(this.root);
       if (this.pathRules.error) this.scanDiagnostics.push({ code: 'invalidIgnoreFile', severity: 'error', message: this.pathRules.error });
       this.scan(this.root);
@@ -240,8 +247,9 @@ export class MarkdownIndex {
         try { folderGlossary = parseFolderGlossaryConfig(this.readFile(FOLDER_GLOSSARY_CONFIG)); }
         catch (error) { folderGlossary.error = errorMessage(error); }
       }
+      this.indexConfig = folderGlossary;
       if (folderGlossary.error) this.scanDiagnostics.push({ code: 'invalidGlossaryConfig', severity: 'error', message: folderGlossary.error });
-      const previous = rebuild ? undefined : this.loadCache();
+      const previous = rebuild || this.noCache ? undefined : this.loadCache();
       const old = new Map(previous?.documents.map(document => [document.file, document]) ?? []);
       const documents: DocumentIndex[] = [];
       const plugins = new Map<string, { names: PluginNames; hash: string }>();
@@ -278,25 +286,28 @@ export class MarkdownIndex {
       this.stats.removed = old.size;
       this.data = { schemaVersion: SCHEMA_VERSION, parserVersion: PARSER_VERSION, root: this.root, generation: previous?.generation ?? 0, documents, diagnostics: this.scanDiagnostics };
       this.buildLookups(); this.resolveReferences();
-      const unchanged = previous && JSON.stringify({ ...previous, generation: 0 }) === JSON.stringify({ ...this.data, generation: 0 });
-      if (!unchanged) {
-        this.data.generation = (previous?.generation ?? this.loadCache()?.generation ?? 0) + 1;
-        const temporary = `${this.cacheFile}.${process.pid}.${randomUUID()}.tmp`;
-        try {
-          fs.writeFileSync(temporary, JSON.stringify(this.data), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, this.cacheFile);
-        } catch (error) { throw new IndexError('cacheWriteFailed', `Cannot save index: ${errorMessage(error)}`); }
-        finally { fs.rmSync(temporary, { force: true }); }
+      if (!this.noCache) {
+        const unchanged = previous && JSON.stringify({ ...previous, generation: 0 }) === JSON.stringify({ ...this.data, generation: 0 });
+        if (!unchanged) {
+          this.data.generation = (previous?.generation ?? this.loadCache()?.generation ?? 0) + 1;
+          const temporary = `${this.cacheFile}.${process.pid}.${randomUUID()}.tmp`;
+          try {
+            fs.writeFileSync(temporary, JSON.stringify(this.data), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, this.cacheFile);
+          } catch (error) { throw new IndexError('cacheWriteFailed', `Cannot save index: ${errorMessage(error)}`); }
+          finally { fs.rmSync(temporary, { force: true }); }
+        }
       }
     } finally { release(); }
   }
 
   private buildLookups() {
-    this.normalizedFiles.clear(); this.names.clear();
+    this.normalizedFiles.clear(); this.normalizedDirectories.clear(); this.names.clear();
     const add = (map: Map<string, string[]>, name: string, file: string) => map.set(key(name), [...new Set([...(map.get(key(name)) ?? []), file])]);
     for (const file of this.files) {
       add(this.normalizedFiles, file, file); add(this.names, path.posix.basename(file), file);
       if (/\.(md|markdown)$/i.test(file)) add(this.names, path.posix.basename(file).replace(/\.(md|markdown)$/i, ''), file);
     }
+    for (const dir of this.directories) add(this.normalizedDirectories, dir, dir);
     for (const document of this.data.documents) for (const alias of document.aliases) add(this.names, alias, document.file);
   }
   resolveFile(target: string, source: string, wiki = false): Resolution {
@@ -305,16 +316,28 @@ export class MarkdownIndex {
     target = target.split('?')[0];
     if (/[\0\\]/.test(target) || path.posix.isAbsolute(target)) return { status: 'outside' };
     if (!target) return this.files.has(source) ? { status: 'found', file: source } : { status: 'missing' };
-    const candidates = path.posix.extname(target)
-      ? wiki && !/\.(?:md|markdown)$/i.test(target) ? [target, target + '.md', target + '.markdown'] : [target]
-      : [target + '.md', target + '.markdown', target];
-    const choose = (files: string[]): Resolution | undefined => files.length === 1 ? { status: 'found', file: files[0] } : files.length > 1 ? { status: 'ambiguous', candidates: files.sort() } : undefined;
+    const trimmed = target.replace(/\/+$/, '');
+    const trailingSlash = trimmed !== target;
+    const candidates = trailingSlash ? []
+      : path.posix.extname(target)
+        ? wiki && !/\.(?:md|markdown)$/i.test(target) ? [target, target + '.md', target + '.markdown'] : [target]
+        : [target + '.md', target + '.markdown', target];
+    const choose = (files: string[], targetKind?: string): Resolution | undefined => files.length === 1
+      ? { status: 'found', file: files[0], ...(targetKind ? { targetKind } : {}) }
+      : files.length > 1 ? { status: 'ambiguous', candidates: files.sort() } : undefined;
+    const lookupDir = (base: string): Resolution | undefined => {
+      const relative = path.posix.normalize(path.posix.join(base, trimmed || '.'));
+      if (relative === '..' || relative.startsWith('../')) return { status: 'outside' };
+      if (relative === '.') return { status: 'found', file: '.', targetKind: 'directory' };
+      return choose(this.normalizedDirectories.get(key(relative)) ?? [], 'directory');
+    };
     const lookup = (base: string) => {
       for (const candidate of candidates) {
         const relative = path.posix.normalize(path.posix.join(base, candidate));
         if (relative === '..' || relative.startsWith('../')) return { status: 'outside' } as Resolution;
         const result = choose(this.normalizedFiles.get(key(relative)) ?? []); if (result) return result;
       }
+      if (!wiki) return lookupDir(base);
     };
     if (!wiki || target.startsWith('./') || target.startsWith('../')) return lookup(path.posix.dirname(source)) ?? { status: 'missing' };
     if (!target.includes('/')) { const local = lookup(path.posix.dirname(source)); if (local) return local; }
@@ -356,22 +379,28 @@ export class MarkdownIndex {
           if (result.status === 'missing') result = this.resolveFile(reference.target, document.file);
         } else result = this.resolveFile(reference.target, document.file, reference.syntax === 'obsidian');
         if (result.status === 'found' && reference.fragment !== null && result.file) {
-          const target = this.data.documents.find(d => d.file === result.file);
-          const fragment = (() => { try { return decodeURIComponent(reference.fragment!); } catch { return reference.fragment!; } })();
-          if (!target) result.fragmentStatus = 'notIndexed';
-          else if (fragment.startsWith('^')) {
-            const blocks = target.targets.filter(item => item.kind === 'obsidian-block' && item.label === fragment);
-            result.fragmentStatus = blocks.length === 1 ? 'found' : blocks.length ? 'ambiguous' : 'missing';
-            if (blocks.length === 1) { result.targetKind = 'obsidian-block'; result.targetId = blocks[0].id ?? undefined; }
-          }
+          if (result.targetKind === 'directory') { result.fragmentStatus = 'missing'; }
           else {
-            const headingParts = fragment.split('#');
-            const exact = target?.sections.filter(section => section.id === fragment) ?? [];
-            const sections = exact.length ? exact : target?.sections.filter(section => key(section.headingPath.slice(-headingParts.length).join('#')) === key(fragment) || section.labels.some(label => normalizeLabel(label)?.identifier === normalizeLabel(fragment)?.identifier)) ?? [];
-            const labels = target?.targets.filter(t => t.identifier === normalizeLabel(fragment)?.identifier && t.kind !== 'section') ?? [];
-            if (sections.length + labels.length === 1) {
-              result.fragmentStatus = 'found'; result.targetKind = sections.length ? 'section' : labels[0].kind; result.targetId = sections[0]?.id ?? labels[0]?.id ?? undefined;
-            } else result.fragmentStatus = sections.length + labels.length > 1 ? 'ambiguous' : 'missing';
+            const target = this.data.documents.find(d => d.file === result.file);
+            const fragment = (() => { try { return decodeURIComponent(reference.fragment!); } catch { return reference.fragment!; } })();
+            if (!target) result.fragmentStatus = 'notIndexed';
+            else if (fragment.startsWith('^')) {
+              const blocks = target.targets.filter(item => item.kind === 'obsidian-block' && item.label === fragment);
+              result.fragmentStatus = blocks.length === 1 ? 'found' : blocks.length ? 'ambiguous' : 'missing';
+              if (blocks.length === 1) { result.targetKind = 'obsidian-block'; result.targetId = blocks[0].id ?? undefined; }
+            }
+            else {
+              const headingParts = fragment.split('#');
+              const exact = target?.sections.filter(section => section.id === fragment) ?? [];
+              const sections = exact.length ? exact : target?.sections.filter(section => key(section.headingPath.slice(-headingParts.length).join('#')) === key(fragment) || section.labels.some(label => normalizeLabel(label)?.identifier === normalizeLabel(fragment)?.identifier)) ?? [];
+              const labels = target?.targets.filter(t => t.identifier === normalizeLabel(fragment)?.identifier && t.kind !== 'section') ?? [];
+              const terms = sections.length + labels.length === 0 ? target.terms.filter(term => matchesTermIdentifier(term, fragment)) : [];
+              if (sections.length + labels.length + terms.length === 1) {
+                result.fragmentStatus = 'found';
+                result.targetKind = sections.length ? 'section' : labels.length ? labels[0].kind : 'term';
+                result.targetId = sections[0]?.id ?? labels[0]?.id ?? terms[0]?.id ?? undefined;
+              } else result.fragmentStatus = sections.length + labels.length + terms.length > 1 ? 'ambiguous' : 'missing';
+            }
           }
         }
         reference.resolution = result;
@@ -457,10 +486,42 @@ export class MarkdownIndex {
     const endLine = Math.min(args.endLine ?? args.startLine + 19, lines);
     return { file, startLine: args.startLine, endLine, sourceHash, content: extract(source, args.startLine, endLine) };
   }
-  backlinks(document: DocumentIndex, termId?: string) {
+  backlinks(document: DocumentIndex, termId?: string, anchor?: string) {
     const term = termId ? document.terms.find(t => t.localId === termId || t.id === termId) : undefined;
     if (termId && !term) throw new IndexError('termNotFound', `Term is not defined in ${document.file}: ${termId}`);
-    return this.data.documents.flatMap(source => source.outgoing.filter(ref => ref.resolution?.status === 'found' && ref.resolution.file === document.file && (!term || ref.resolution.targetId === term.id)).map(reference => ({ file: source.file, ...reference })));
+    let anchorTargetIds: Set<string> | undefined;
+    let anchorDecoded: string | undefined;
+    let anchorNormalized: string | undefined;
+    if (anchor !== undefined) {
+      anchorDecoded = (() => { try { return decodeURIComponent(anchor); } catch { return anchor; } })();
+      anchorNormalized = normalizeLabel(anchorDecoded)?.identifier ?? anchorDecoded;
+      anchorTargetIds = new Set<string>();
+      for (const section of document.sections) {
+        if (section.id === anchorDecoded || key(section.title) === key(anchorDecoded) || section.labels.some(l => (normalizeLabel(l)?.identifier ?? l) === anchorNormalized))
+          anchorTargetIds.add(section.id);
+      }
+      for (const target of document.targets) {
+        if (target.label === anchorDecoded || target.identifier === anchorNormalized) {
+          if (target.id) anchorTargetIds.add(target.id);
+        }
+      }
+      for (const item of document.terms) {
+        if (matchesTermIdentifier(item, anchorDecoded)) anchorTargetIds.add(item.id);
+      }
+    }
+    return this.data.documents.flatMap(source => source.outgoing.filter(ref => {
+      if (ref.resolution?.status !== 'found' || ref.resolution.file !== document.file) return false;
+      if (term && ref.resolution.targetId !== term.id) return false;
+      if (anchor !== undefined) {
+        if (ref.resolution.targetId && anchorTargetIds?.has(ref.resolution.targetId)) return true;
+        if (ref.fragment !== null) {
+          const refFrag = (() => { try { return decodeURIComponent(ref.fragment!); } catch { return ref.fragment!; } })();
+          if (key(refFrag) === key(anchorDecoded!) || (normalizeLabel(refFrag)?.identifier ?? refFrag) === anchorNormalized) return true;
+        }
+        return false;
+      }
+      return true;
+    }).map(reference => ({ file: source.file, ...reference })));
   }
 }
 
