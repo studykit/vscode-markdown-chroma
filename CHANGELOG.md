@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9
+
+- Add `markdown-chroma check` for headless CI/test link verification with `--include`, `--exclude`, `--exclude-outgoing`, `--ignore-anchor`, `--no-cache`, and JSON output, plus declarative `check.ignoreAnchors` and `check.excludeOutgoing` rules in `chroma.index.yml`.
+- Support links targeting existing directories inside the root (rejecting `#anchor` on directory links) and `#term-<slug>` fragment links.
+- Support anchor-filtered backlinks via `markdown-chroma backlinks <file#anchor>` or `--anchor <anchor>`.
+- Move bundled-only runtime packages (`katex`, `mermaid`, `puppeteer-core`, etc.) to `devDependencies` so npm installs stay lightweight.
+
 ## 0.2.8
 
 - Split CLI help into a concise top-level command index (`markdown-chroma --help`) and per-command help (`markdown-chroma <command> --help` / `markdown-chroma help <command>`) for progressive disclosure, with `.chromaignore` and `chroma.index.yml` schema details under `index --help`.
