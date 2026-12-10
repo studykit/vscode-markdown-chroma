@@ -42,13 +42,28 @@ Sections default to a title outline. Other lists/index/search return readable te
 Reads default to raw Markdown. Titles match exactly; duplicate titles require a heading path.
 Diagnostics go to stderr; partial results exit 1. Invalid arguments exit 2.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
-Paths matched by .chromaignore and symlinks are excluded; .obsidian is unused.
+Symlinks, the cache directory, and paths matched by .chromaignore are excluded; .obsidian is unused.
+
+Root config files (optional):
+  .chromaignore — .gitignore syntax relative to the root (no paths are excluded
+    by default except symlinks and cache; e.g. .git/, node_modules/, _build/).
+    A ! pattern cannot re-include files inside an excluded directory.
+
+  chroma.index.yml — YAML index config (version: 1; glossaries and plugins are optional):
+    version: 1
+    glossaries:
+      - include: "Glossary/*.md"
+        definitionHeading: Definition
+    plugins:
+      roles: { cite: ignore }
+      directives: { badge: ignore }
 
 Find the packaged MyST book glossary guide from the directory that installed Chroma.
   node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
 
 Examples:
   markdown-chroma index --root ./notes
+  markdown-chroma diagnostics --root ./notes
   markdown-chroma sections guide.md --root ./notes
   markdown-chroma read-section guide.md --title 'Setup' --no-children --root ./notes
   markdown-chroma read-section guide.md --heading-path '["Setup","macOS"]' --root ./notes
