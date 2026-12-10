@@ -45,9 +45,8 @@ Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 Symlinks, the cache directory, and paths matched by .chromaignore are excluded; .obsidian is unused.
 
 Root config files (optional):
-  .chromaignore — .gitignore syntax relative to the root (no paths are excluded
-    by default except symlinks and cache; e.g. .git/, node_modules/, _build/).
-    A ! pattern cannot re-include files inside an excluded directory.
+  .chromaignore — uses standard .gitignore syntax relative to the root (no paths
+    are excluded by default except symlinks and cache; e.g. .git/, node_modules/, _build/).
 
   chroma.index.yml — YAML index config (version: 1; glossaries and plugins are optional):
     version: 1
