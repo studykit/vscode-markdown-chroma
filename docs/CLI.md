@@ -18,10 +18,10 @@ markdown-chroma --plugin-tutorial
 This installs both `markdown-chroma` and `markdown-chroma-mcp` from the same package. To run the CLI without a global installation:
 
 ```sh
-npx --yes markdown-chroma@0.2.10 notes --root ./notes
+npx --yes markdown-chroma@0.2.11 notes --root ./notes
 ```
 
-Use a specific version in automated setups. You can also install a downloaded archive with `npm install -g ./markdown-chroma-0.2.10.tgz`. For building from source, see [developer setup](../AGENTS.md).
+Use a specific version in automated setups. You can also install a downloaded archive with `npm install -g ./markdown-chroma-0.2.11.tgz`. For building from source, see [developer setup](../AGENTS.md).
 
 ## Start with your notes folder
 

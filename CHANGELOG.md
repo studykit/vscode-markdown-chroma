@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.11
+
+- Serve unchanged watch-mode MCP queries directly from memory via lightweight stat verification and dirty flags, and optimize CLI warm caches with directory config memoization, stat-signature prechecks, and `assetHash` shortcuts.
+- Add a single-file fast path (bypassing workspace scans and index cache locks) for `sections`, `read-section`, `read-frontmatter`, `tables <file>`, `images <file>`, and `search-text <file>`.
+- Fix inline code span vs. `math_inline` tokenization so backtick spans containing `${VAR}` never misparse following prose as MyST `{role}` references.
+- Recover unquoted top-level colons in YAML frontmatter as warnings by default (`frontmatter.lenient` in `chroma.index.yml`), separate non-blocking `warningsCount` (`complete: true`) from partial `errorsCount`/`diagnosticsCount`, and report `skippedFrontmatterCount` on `search`.
+- Deduplicate MCP responses by default (`--response-format structured`: short summary in `content[].text` plus `structuredContent`), with `--response-format text|both` options.
+- Add `markdown-chroma search-text` / MCP `search_text` combining literal or regex line matching with owning `headingPath` and budgeted `--include-content` section extraction.
+- Support `MARKDOWN_CHROMA_CACHE_DIR` override and add MCP-aligned CLI command aliases (`list-notes`, `read-terms`, `get-backlinks`, `search_text`, etc.).
+
 ## 0.2.10
 
 - Support per-directive `allowOptions` and `allowUnknownOptions` in `chroma.index.yml` (plus default `:label:` on `term-def`), suppressing unexpected-option warnings and exposing preserved option metadata under `meta` in `terms --json` and `read-term --json`.
