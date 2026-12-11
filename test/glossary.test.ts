@@ -161,3 +161,99 @@ test('project term mappings index source without running the registered renderer
   const changed = await service.execute(query);
   assert.ok('terms' in changed && changed.terms.length === 0);
 });
+
+test('term-def supports allowOptions, allowUnknownOptions, :label:, semicolon titles, and file-optional backlinks --term', async t => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'chroma-term-meta-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const root = path.join(directory, 'notes'), cache = path.join(directory, 'cache');
+  await fs.mkdir(path.join(root, 'docs/glossary'), { recursive: true });
+  await fs.writeFile(path.join(root, 'chroma.index.yml'), [
+    'version: 1',
+    'plugins:',
+    '  directives:',
+    '    term-def:',
+    '      allowOptions:',
+    '        - status',
+    '        - rules',
+    '      allowUnknownOptions: true',
+  ].join('\n'));
+  await fs.writeFile(path.join(root, 'docs/glossary/workflows.md'), [
+    '# Workflows',
+    '',
+    ':::{term-def} Starter; started session',
+    ':label: term-starter-custom',
+    ':status: active',
+    ':rules: always check state',
+    ':other-products: Legacy IDE',
+    '',
+    'Starts a new session.',
+    ':::',
+    '',
+    ':::{term-def} Worker; Worker session',
+    ':ko: 워커',
+    '',
+    'Executes tasks.',
+    ':::',
+  ].join('\n'));
+  await fs.writeFile(path.join(root, 'docs/guide.md'), [
+    '# Guide',
+    'See {term}`Starter`, {term}`started session`, and {term}`Worker session`.',
+  ].join('\n'));
+
+  const cli = async (...args: string[]) => {
+    let stdout = '', stderr = '';
+    const code = await runCli([...args, '--root', root, '--cache-dir', cache], {
+      stdout: value => { stdout += value; }, stderr: value => { stderr += value; },
+    });
+    return { code, stdout, stderr, json: () => JSON.parse(stdout) };
+  };
+
+  // Zero mystSyntax warnings on allowed/unknown options
+  const diag = await cli('diagnostics', '--no-cache', '--json');
+  assert.equal(diag.code, 0);
+  assert.equal(diag.json().entries.length, 0);
+
+  // Semicolon-separated titles resolve {term} references cleanly
+  const check = await cli('check', '--no-cache', '--json');
+  assert.equal(check.code, 0);
+  assert.equal(check.json().brokenCount, 0);
+
+  // Meta options are preserved in terms --json and read-term --json
+  const listed = await cli('terms', '--name', 'started session', '--json');
+  assert.equal(listed.code, 0);
+  assertRetrievalResult(listed.json());
+  assert.deepEqual(listed.json().terms[0].aliases, ['Starter', 'started session']);
+  assert.deepEqual(listed.json().terms[0].meta, {
+    label: 'term-starter-custom',
+    status: 'active',
+    rules: 'always check state',
+    'other-products': 'Legacy IDE',
+  });
+
+  const read = await cli('read-term', 'Starter', '--json');
+  assert.equal(read.code, 0);
+  assertRetrievalResult(read.json());
+  assert.deepEqual(read.json().items[0].meta, {
+    label: 'term-starter-custom',
+    status: 'active',
+    rules: 'always check state',
+    'other-products': 'Legacy IDE',
+  });
+
+  // File-optional backlinks --term by ID, identifier, or name
+  const byId = await cli('backlinks', '--term', 'term-starter-started-session', '--json');
+  assert.equal(byId.code, 0);
+  assert.equal(byId.json().file, 'docs/glossary/workflows.md');
+  assert.equal(byId.json().backlinks.length, 2);
+
+  const byName = await cli('backlinks', '--term', 'Worker session', '--json');
+  assert.equal(byName.code, 0);
+  assert.equal(byName.json().file, 'docs/glossary/workflows.md');
+  assert.equal(byName.json().backlinks.length, 1);
+
+  // Ambiguous term across files reports ambiguousTerm
+  await fs.writeFile(path.join(root, 'docs/glossary/extra.md'), ':::{term-def} Starter\nDuplicate.\n:::\n');
+  const ambiguous = await cli('backlinks', '--term', 'Starter', '--no-cache', '--json');
+  assert.equal(ambiguous.code, 1);
+  assert.equal(ambiguous.json().error.code, 'ambiguousTerm');
+});

@@ -6,7 +6,8 @@ import { exerciseDirectives } from 'myst-ext-exercise';
 import { buttonRole } from 'myst-ext-button';
 import { defaultOptions } from 'myst-parser';
 import type { DirectiveSpec } from 'myst-common';
-import { termDirective, termOptionNames } from './glossary';
+import { defaultTermMetaOptions, termDirective, termOptionNames } from './glossary';
+import type { DirectivePluginConfig } from './folder-glossary';
 import { sourceCitationRole } from './source-citation';
 
 // Built-in extensions shared by preview, indexing, and explicit expansion.
@@ -19,7 +20,11 @@ const builtInNames = new Set([...defaultOptions.directives, ...previewMystOption
 const syntaxName = /^[a-z][a-z0-9_:-]*$/;
 
 /** Project mappings are data only. Each names one term directive and its option spellings. */
-export function configuredTermDirectives(declarations: unknown, overrides: readonly DirectiveSpec[] = []): DirectiveSpec[] {
+export function configuredTermDirectives(
+  declarations: unknown,
+  overrides: readonly DirectiveSpec[] = [],
+  directiveConfigs?: Record<string, DirectivePluginConfig>,
+): DirectiveSpec[] {
   if (!declarations || typeof declarations !== 'object' || Array.isArray(declarations)) return [];
   const taken = new Set([...builtInNames, ...overrides.flatMap(spec => [spec.name, ...(spec.alias ?? [])])]);
   const specs: DirectiveSpec[] = [];
@@ -31,7 +36,10 @@ export function configuredTermDirectives(declarations: unknown, overrides: reado
     }
     const values = Object.values(keys);
     if (values.some(value => !syntaxName.test(value)) || new Set(values).size !== values.length) continue;
-    specs.push(termDirective(name, keys));
+    const config = directiveConfigs?.[name];
+    const extraOptions = config && typeof config === 'object' ? [...defaultTermMetaOptions, ...(config.allowOptions ?? [])] : defaultTermMetaOptions;
+    const allowUnknown = !!(config && typeof config === 'object' && config.allowUnknownOptions);
+    specs.push(termDirective(name, keys, extraOptions, allowUnknown));
   }
   return specs;
 }

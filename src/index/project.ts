@@ -16,8 +16,8 @@ import { isExcludedIndexPath } from './paths';
 import { loadPathRules, PathRules } from '../ignore-rules';
 import { inspectPlugin, type PluginNames } from './plugins';
 import { FOLDER_GLOSSARY_CONFIG, matchFolderGlossary, parseFolderGlossaryConfig } from '../folder-glossary';
-import { IndexError, PARSER_VERSION, SCHEMA_VERSION, type ContentItem, type Diagnostic, type DocumentIndex, type ProjectIndex, type Reference, type Resolution, type Section } from './types';
-import { matchesTermIdentifier } from './terms';
+import { IndexError, PARSER_VERSION, SCHEMA_VERSION, type ContentItem, type Diagnostic, type DocumentIndex, type ProjectIndex, type Reference, type Resolution, type Section, type Term } from './types';
+import { matchesTermIdentifier, matchesTermName } from './terms';
 
 export const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 const key = (value: string) => value.normalize('NFC').toLowerCase();
@@ -193,6 +193,7 @@ export class MarkdownIndex {
           if (term.ko !== undefined && typeof term.ko !== 'string') return;
           if (term.reviewed !== undefined && typeof term.reviewed !== 'boolean') return;
           if (term.formerly !== undefined && (!Array.isArray(term.formerly) || term.formerly.some((name: unknown) => typeof name !== 'string'))) return;
+          if (term.meta !== undefined && (!term.meta || typeof term.meta !== 'object' || Array.isArray(term.meta) || Object.values(term.meta).some((value: unknown) => typeof value !== 'string'))) return;
         }
       }
       return data;
@@ -487,8 +488,16 @@ export class MarkdownIndex {
     return { file, startLine: args.startLine, endLine, sourceHash, content: extract(source, args.startLine, endLine) };
   }
   backlinks(document: DocumentIndex, termId?: string, anchor?: string) {
-    const term = termId ? document.terms.find(t => t.localId === termId || t.id === termId) : undefined;
-    if (termId && !term) throw new IndexError('termNotFound', `Term is not defined in ${document.file}: ${termId}`);
+    let term: Term | undefined;
+    if (termId) {
+      term = document.terms.find(t => t.localId === termId || t.id === termId || t.identifier === termId);
+      if (!term) {
+        const byName = document.terms.filter(t => matchesTermName(t, termId));
+        if (byName.length > 1) throw new IndexError('ambiguousTerm', `Multiple definitions match in ${document.file}: ${termId}`, byName);
+        term = byName[0];
+      }
+      if (!term) throw new IndexError('termNotFound', `Term is not defined in ${document.file}: ${termId}`);
+    }
     let anchorTargetIds: Set<string> | undefined;
     let anchorDecoded: string | undefined;
     let anchorNormalized: string | undefined;

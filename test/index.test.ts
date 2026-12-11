@@ -455,7 +455,8 @@ test('excluded paths and symlinks cannot become indexed or readable; invalid doc
   assert.deepEqual(result.json().notes.map((n: any) => n.file), ['a.md', 'bad.md', 'large.md']);
   assert.ok(result.json().diagnostics.some((d: any) => d.file === 'large.md'));
   const partialOutline = await f.cli('sections', 'bad.md');
-  assert.equal(partialOutline.code, 1); assert.equal(partialOutline.stdout, 'Still parsed\n'); assert.match(partialOutline.stderr, /bad.md/); assert.doesNotMatch(partialOutline.stderr, /large.md/);
+  assert.equal(partialOutline.code, 0); assert.equal(partialOutline.stdout, 'Still parsed\n'); assert.match(partialOutline.stderr, /bad.md/); assert.doesNotMatch(partialOutline.stderr, /large.md/);
+  assert.equal((await f.cli('sections', 'bad.md', '--strict')).code, 1);
   assert.equal((await f.cli('sections', 'bad.md', '--debug')).json().sections[0].title, 'Still parsed');
   assert.equal((await f.cli('sections', 'link.md', '--debug')).json().error.code, 'fileNotFound');
 });
@@ -585,4 +586,51 @@ test('check validates directory links, ignoreAnchors, excludeOutgoing, --include
     ['anchor', 'missing'],
     ['file', 'missing'],
   ]);
+});
+
+test('check supports --checks and chroma.index.yml check.checks while ignoring numeric @2.6 citations', async t => {
+  const f = await fixture({
+    'chroma.index.yml': 'version: 1\ncheck:\n  checks:\n    - file\n    - anchor\n',
+    'docs/a.md': '# A\nSee @2.6 and @2026-01 and @missing-cite and {term}`MissingTerm` and [Good](b.md#sec).\n',
+    'docs/b.md': '---\ndescription: unquoted: colon value\n---\n# B\n\n## Sec\nSee [A](a.md) and {term}`Worker`.\n',
+    'docs/terms.md': ':::{term-def} Worker; Worker session\nDefinition.\n:::\n',
+  }); t.after(f.cleanup);
+
+  // Configured check.checks (file, anchor) passes with exit 0 even with invalidFrontmatter and unresolved term/citation
+  const configured = await f.cli('check', '--no-cache', '--json');
+  assert.equal(configured.code, 0);
+  assert.equal(configured.json().brokenCount, 0);
+  assert.equal(configured.json().complete, false);
+  assert.ok(configured.json().diagnosticsCount >= 1);
+
+  // --strict on check fails when checked files have diagnostics
+  assert.equal((await f.cli('check', '--no-cache', '--strict', '--json')).code, 1);
+
+  // Explicit --checks term catches the unresolved term
+  const termOnly = await f.cli('check', '--no-cache', '--checks', 'term', '--json');
+  assert.equal(termOnly.code, 1);
+  assert.equal(termOnly.json().brokenCount, 1);
+  assert.equal(termOnly.json().broken[0].kind, 'term');
+
+  // Explicit --checks citation catches @missing-cite but NOT @2.6 or @2026-01
+  const citeOnly = await f.cli('check', '--no-cache', '--checks', 'citation', '--json');
+  assert.equal(citeOnly.code, 1);
+  assert.equal(citeOnly.json().brokenCount, 1);
+  assert.equal(citeOnly.json().broken[0].target, 'missing-cite');
+
+  // Invalid frontmatter still indexes headings, anchors, outgoing links, and {term}
+  const backlinks = await f.cli('backlinks', 'docs/b.md#sec', '--no-cache', '--json');
+  assert.equal(backlinks.code, 0);
+  assert.equal(backlinks.json().complete, false);
+  assert.ok(backlinks.json().diagnosticsCount >= 1);
+  assert.equal(backlinks.json().backlinks.length, 1);
+  assert.equal(backlinks.json().backlinks[0].file, 'docs/a.md');
+  assert.equal((await f.cli('backlinks', 'docs/b.md#sec', '--no-cache', '--strict')).code, 1);
+  assert.equal((await f.cli('read-section', 'docs/b.md', '--title', 'Sec', '--no-cache')).code, 0);
+  assert.equal((await f.cli('search', '--has-property', 'nonexistent', '--no-cache')).code, 0);
+  assert.equal((await f.cli('terms', '--no-cache')).code, 0);
+  assert.equal((await f.cli('read-term', 'Worker', '--no-cache')).code, 0);
+
+  // Invalid --checks rejects with exit 2
+  assert.equal((await f.cli('check', '--checks', 'bogus')).code, 2);
 });

@@ -9,7 +9,7 @@ import { configuredTermDirectives, previewMystOptions } from '../myst-options';
 import { plainText } from '../references';
 import { parseFrontmatter } from '../frontmatter';
 import { termDirectiveDeclarations } from '../myst-config';
-import { glossaryIdentifier, normalizeGlossaries } from '../glossary';
+import { defaultTermMetaOptions, glossaryIdentifier, normalizeGlossaries, termDirective, termOptionNames } from '../glossary';
 import { documentNodes, findFolderTerm, type FolderGlossaryMatch, type PluginIndexConfig } from '../folder-glossary';
 import type { PluginNames } from './plugins';
 import { sourceCitationLabels } from '../source-citation';
@@ -65,9 +65,15 @@ export function parseIndex(file: string, source: string, settings: Record<string
     tags: [], sections: [], tables: [], images: [], glossaries: [], terms: [], targets: [], outgoing: [], diagnostics: [], bibliographyKeys: [] };
   if (frontmatter?.error) document.diagnostics.push({ code: 'invalidFrontmatter', message: frontmatter.error, file, line: 1, severity: 'error' });
   const vfile = new VFile({ path: file });
-  const configured = configuredTermDirectives(termDirectiveDeclarations(settings.settings));
+  const configured = configuredTermDirectives(termDirectiveDeclarations(settings.settings), [], pluginConfig?.directives);
   const configuredNames = new Set(configured.map(spec => spec.name));
-  const options = { markdownit: { linkify: false }, directives: [...directives, ...configured], roles: previewMystOptions.roles, extensions: { frontmatter: false, strikethrough: true,
+  const termDefConfig = pluginConfig?.directives?.['term-def'];
+  const baseDirectives = termDefConfig && typeof termDefConfig === 'object'
+    ? directives.map(spec => spec.name === 'term-def'
+      ? termDirective('term-def', termOptionNames, [...defaultTermMetaOptions, ...(termDefConfig.allowOptions ?? [])], !!termDefConfig.allowUnknownOptions)
+      : spec)
+    : directives;
+  const options = { markdownit: { linkify: false }, directives: [...baseDirectives, ...configured], roles: previewMystOptions.roles, extensions: { frontmatter: false, strikethrough: true,
     math: settings.settings?.parser?.dollarmath === false ? { dollarmath: false, amsmath: true } : true }, vfile };
   const tree = parseMarkdown(body, options).tree as Node;
   const folder = glossary.heading ? findFolderTerm(tree, file, glossary.heading, frontmatter) : {};
@@ -97,6 +103,11 @@ export function parseIndex(file: string, source: string, settings: Record<string
       const known = extension[1] === 'directive' ? pluginDirectives : pluginRoles;
       const ignoredExtension = extension[1] === 'directive' ? ignoredDirectives : ignoredRoles;
       if (known.has(extension[2]) || ignoredExtension.has(extension[2])) continue;
+    }
+    const unexpectedOption = /^unexpected option "([^"]+)" provided \(in ([^)]+)\)$/.exec(message.message);
+    if (unexpectedOption) {
+      const directiveConfig = pluginConfig?.directives?.[unexpectedOption[2]];
+      if (directiveConfig && typeof directiveConfig === 'object' && (directiveConfig.allowUnknownOptions || directiveConfig.allowOptions?.includes(unexpectedOption[1]))) continue;
     }
     document.diagnostics.push({ code: 'mystSyntax', file, line: message.line ?? undefined, message: message.message, severity: message.fatal ? 'error' : 'warning' });
   }
@@ -212,7 +223,10 @@ export function parseIndex(file: string, source: string, settings: Record<string
       else addReference(node, 'link', target, fragments.length ? fragments.join('#') : null);
     }
     if (node.type === 'image') { document.images.push({ ...common(node, `image-${document.images.length + 1}`), syntax: 'markdown', source: node.url, alt: node.alt ?? '', figure }); return; }
-    if (node.type === 'cite') { addReference(node, 'citation', node.identifier, null); return; }
+    if (node.type === 'cite') {
+      if (!/^\d/.test(String(node.identifier ?? ''))) addReference(node, 'citation', node.identifier, null);
+      return;
+    }
     if (node.type === 'mystRole') {
       const target = /<([^<>]+)>\s*$/.exec(node.value)?.[1] ?? node.value;
       if (node.name === 'term') addReference(node, 'term', termIdentifier(target));
@@ -235,7 +249,8 @@ export function parseIndex(file: string, source: string, settings: Record<string
         const name = standalone.label, localId = termSlug(name);
         document.terms.push({ ...common(node, globalId(file, localId)), localId, identifier: standalone.identifier, name,
           aliases: standalone.aliases, ...(standalone.ko ? { ko: standalone.ko } : {}),
-          ...(standalone.formerly.length ? { formerly: standalone.formerly } : {}), glossaryId: null });
+          ...(standalone.formerly.length ? { formerly: standalone.formerly } : {}),
+          ...(standalone.meta && Object.keys(standalone.meta).length ? { meta: standalone.meta } : {}), glossaryId: null });
       }
       if (node.name === 'glossary') {
         const localId = `glossary-${document.glossaries.length + 1}`;

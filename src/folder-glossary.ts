@@ -9,6 +9,9 @@ import { glossaryIdentifier } from './glossary';
 
 export const FOLDER_GLOSSARY_CONFIG = 'chroma.index.yml';
 
+export const CHECK_KINDS = ['file', 'anchor', 'term', 'citation'] as const;
+export type CheckKind = (typeof CHECK_KINDS)[number];
+
 const globSchema = z.string().min(1).max(512).refine(value => !/^[\/!]|[\u0000-\u001f\\:]|(?:^|\/)\.\.(?:\/|$)/.test(value), 'Expected a root-relative glob.');
 const ruleSchema = z.strictObject({
   include: globSchema,
@@ -16,9 +19,15 @@ const ruleSchema = z.strictObject({
 });
 const pluginActionSchema = z.literal('ignore');
 const pluginNameSchema = z.string().trim().min(1).max(128);
+const optionNameSchema = z.string().trim().min(1).max(128);
+const directiveOptionConfigSchema = z.strictObject({
+  allowOptions: z.array(optionNameSchema).max(64).optional(),
+  allowUnknownOptions: z.boolean().optional(),
+});
+const directivePluginEntrySchema = z.union([pluginActionSchema, directiveOptionConfigSchema]);
 const pluginConfigSchema = z.strictObject({
   roles: z.record(pluginNameSchema, pluginActionSchema).optional(),
-  directives: z.record(pluginNameSchema, pluginActionSchema).optional(),
+  directives: z.record(pluginNameSchema, directivePluginEntrySchema).optional(),
 });
 const regexPatternSchema = z.string().min(1).max(256).refine(value => {
   try { new RegExp(value); return true; } catch { return false; }
@@ -26,6 +35,7 @@ const regexPatternSchema = z.string().min(1).max(256).refine(value => {
 const checkConfigSchema = z.strictObject({
   ignoreAnchors: z.array(regexPatternSchema).max(64).optional(),
   excludeOutgoing: z.array(globSchema).max(64).optional(),
+  checks: z.array(z.enum(CHECK_KINDS)).min(1).max(4).optional(),
 });
 const configSchema = z.strictObject({
   version: z.literal(1),
@@ -35,8 +45,9 @@ const configSchema = z.strictObject({
 });
 type Rule = { matcher: Minimatch; definitionHeading: string };
 export type PluginIndexAction = z.infer<typeof pluginActionSchema>;
-export type PluginIndexConfig = { roles: Record<string, PluginIndexAction>; directives: Record<string, PluginIndexAction> };
-export type CheckIndexConfig = { ignoreAnchors: string[]; excludeOutgoing: string[] };
+export type DirectivePluginConfig = z.infer<typeof directivePluginEntrySchema>;
+export type PluginIndexConfig = { roles: Record<string, PluginIndexAction>; directives: Record<string, DirectivePluginConfig> };
+export type CheckIndexConfig = { ignoreAnchors: string[]; excludeOutgoing: string[]; checks?: CheckKind[] };
 export type FolderGlossaryConfig = { rules: Rule[]; plugins: PluginIndexConfig; check: CheckIndexConfig; error?: string };
 export type FolderGlossaryMatch = { heading?: string; error?: string };
 const emptyPlugins = (): PluginIndexConfig => ({ roles: {}, directives: {} });
@@ -48,6 +59,15 @@ export function parseFolderGlossaryConfig(source: string | undefined): FolderGlo
     const yaml = parseDocument(source, { uniqueKeys: true });
     if (yaml.errors.length) throw new Error(yaml.errors[0].message);
     const config = configSchema.parse(yaml.toJS({ maxAliasCount: 50 }));
+    const directives: Record<string, DirectivePluginConfig> = {};
+    for (const [name, entry] of Object.entries(config.plugins?.directives ?? {})) {
+      directives[name] = typeof entry === 'string'
+        ? entry
+        : {
+            ...(entry.allowOptions ? { allowOptions: [...entry.allowOptions] } : {}),
+            ...(entry.allowUnknownOptions !== undefined ? { allowUnknownOptions: entry.allowUnknownOptions } : {}),
+          };
+    }
     return {
       rules: (config.glossaries ?? []).map(({ include, definitionHeading }) => ({
         matcher: new Minimatch(include.replace(/^\.\//, ''), { platform: 'linux', nonegate: true, nocomment: true, nobrace: true, noext: true }),
@@ -55,11 +75,12 @@ export function parseFolderGlossaryConfig(source: string | undefined): FolderGlo
       })),
       plugins: {
         roles: { ...(config.plugins?.roles ?? {}) },
-        directives: { ...(config.plugins?.directives ?? {}) },
+        directives,
       },
       check: {
         ignoreAnchors: [...(config.check?.ignoreAnchors ?? [])],
         excludeOutgoing: [...(config.check?.excludeOutgoing ?? [])],
+        ...(config.check?.checks ? { checks: [...config.check.checks] } : {}),
       },
     };
   } catch (error) {

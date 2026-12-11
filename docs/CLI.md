@@ -37,9 +37,11 @@ markdown-chroma search --root ./notes --tag project
 markdown-chroma search --root ./notes --where '{"status":"draft"}'
 markdown-chroma search --root ./notes --tag project --has-property author
 markdown-chroma backlinks guide.md --root ./notes
+markdown-chroma backlinks guide.md#setup --root ./notes
+markdown-chroma backlinks --term AST --root ./notes
 ```
 
-Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property.
+Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property. `backlinks` accepts `<file#anchor>`, `--anchor`, or `--term <id-or-name>` (when `<file>` is omitted with `--term`, the defining file is looked up automatically).
 
 ## Combine shell search with Chroma reads
 
@@ -143,7 +145,7 @@ markdown-chroma read-term 'Directive' --root ./notes
 markdown-chroma read-term 'Directive' --file glossary.md --root ./notes
 ```
 
-For [indented definitions with multiple names](PREVIEW.md#glossary-aliases), the first name is canonical and later names are aliases. [Standalone definitions](PREVIEW.md#standalone-term-definitions) can also declare a Korean name and former names. `terms --name`, `read-term`, and term selections in `read --select` accept all of these names. They read the same original source and share `{term}` backlinks. Duplicate names across definitions return ambiguity candidates. Narrow by file or select a listed ID.
+For [indented definitions with multiple names](PREVIEW.md#glossary-aliases), the first name is canonical and later names are aliases. [Standalone definitions](PREVIEW.md#standalone-term-definitions) (`:::{term-def}`) also support Korean names, former names, `:label:`, semicolon-separated multi-term titles (registering each `;`-separated part as an alias), and declarative option extensions configured in `chroma.index.yml` (`allowOptions` / `allowUnknownOptions`), exposed under `meta` in `terms --json` and `read-term --json`. `terms --name`, `read-term`, `backlinks --term`, and term selections in `read --select` accept all of these names. They read the same original source and share `{term}` backlinks. Duplicate names across definitions return ambiguity candidates. Narrow by file or select a listed ID.
 
 ### Folder glossaries
 
@@ -248,7 +250,7 @@ Confirmed names do not produce unknown role/directive errors. Unknown names and 
 
 Plugins can generate headings, terms, images, or references that are absent from saved Markdown. Structural lists, searches, and backlinks report `complete: false` with a short explanation when plugin output may affect them. Explicit source reads still return the original Markdown and ignore this generation limitation; name-only term reads retain project-wide completeness. Configuration or inspection failures remain relevant. Use `markdown-chroma diagnostics` (or `--debug`) to inspect `pluginContentNotIndexed`, `pluginDefinitionsUnavailable`, and actual `mystSyntax` diagnostics without dumping full document records.
 
-To ignore known project plugin roles or directives that do not affect the index, or configure link-check rules (`ignoreAnchors`, `excludeOutgoing`), declare them in `chroma.index.yml` at the root:
+To ignore known project plugin roles or directives that do not affect the index, allow additional options on directives such as `term-def`, or configure link-check rules (`checks`, `ignoreAnchors`, `excludeOutgoing`), declare them in `chroma.index.yml` at the root:
 
 ```yaml
 version: 1
@@ -257,16 +259,25 @@ plugins:
     cite: ignore
   directives:
     badge: ignore
+    term-def:
+      allowOptions:
+        - status
+        - rules
+      allowUnknownOptions: true
 check:
+  checks:
+    - file
+    - anchor
+    - term
   ignoreAnchors:
     - "^fb-"
   excludeOutgoing:
     - "docs/archive/**"
 ```
 
-Run `markdown-chroma check --root . --no-cache --json` in CI or tests to validate links, directory links, anchors, and MyST `{term}`/`{ref}` references without writing cache files. Use `markdown-chroma backlinks <file#anchor> --json` to query incoming references to a specific heading or label.
+Run `markdown-chroma check --root . --no-cache --checks file,anchor --json` in CI or tests to validate selected check kinds (`file`, `anchor`, `term`, `citation`; all four by default) without writing cache files. Numeric tokens such as `@2.6` are not treated as citations, and files with YAML frontmatter errors still have their headings, anchors, outgoing links, and `{term}` references indexed. Add `--strict` to exit `1` when checked files or queries encounter parse warnings/partial diagnostics. Use `markdown-chroma backlinks <file#anchor> --json` or `markdown-chroma backlinks --term <id-or-name> --json` to query incoming references to a specific heading, label, or term.
 
-Ignored names suppress `pluginContentNotIndexed` and unknown role/directive diagnostics so index, list, and backlink commands complete cleanly (`complete: true`). Unlisted names and typos still produce `mystSyntax` errors.
+Ignored plugin names suppress `pluginContentNotIndexed` and unknown role/directive diagnostics, and `allowOptions` / `allowUnknownOptions` suppress `unexpected option` warnings while preserving option values under `meta` so index, list, and backlink commands complete cleanly (`complete: true`). Unlisted names and typos still produce `mystSyntax` errors.
 
 Use [explicit expansion](#expand-a-directive-or-document-embed) to read generated content at a saved occurrence. This is separate from static indexing and source reads.
 
@@ -298,7 +309,7 @@ The project's `.gitignore` is not used. Git-ignored local notes may still be wor
 - `.md` and `.markdown` documents are indexed. Symlinks, the root's cache directory, and paths matched by [`.chromaignore`](#exclude-files-with-chromaignore) are excluded.
 - MyST configuration and document frontmatter apply to parsing. Source, configuration, local plugin, and bibliography files each have a 2 MiB limit. Plugin edits invalidate affected cached records.
 - Default responses and `--json` contain information for finding and reading content. Internal index records are available through `--debug` and the public Node API.
-- Partial results exit with code `1` and issues go to stderr; JSON results also have `complete: false`. Invalid arguments exit with code `2`. Ambiguous choices provide candidates for the next read.
+- Query commands (`notes`, `search`, `backlinks`, `sections`, `read-section`, `read-lines`, `read-frontmatter`, `tables`, `images`, `glossaries`, `terms`, `read-term`, `read-glossary`, `read`) exit with code `0` when requested results succeed despite unrelated warnings or partial diagnostics (JSON results still report `complete: false` and `diagnosticsCount`, and warnings go to stderr); pass `--strict` to exit `1` on partial results. Per-item failures, `check` failures, and `index`/`diagnostics`/`expand-directive` partial states exit with code `1`. Invalid arguments exit with code `2`. Ambiguous choices provide candidates for the next read.
 - Obsidian `%%…%%` comments are hidden from the structural index and expansion selection; source reads preserve them verbatim. Block IDs resolve within the target file, with duplicate IDs reported as ambiguous. External table data is neither executed nor downloaded.
 
 The [index specification](CLI-INDEX-SPEC.md) describes all commands, selection rules, records, and diagnostics. The [MCP guide](MCP.md) covers the same features for MCP clients and the public Node API.

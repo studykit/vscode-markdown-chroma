@@ -1,4 +1,4 @@
-const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --no-cache, --json, --debug, --help`;
+const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --no-cache, --strict, --json, --debug, --help`;
 
 export const rootHelp = `Markdown Chroma — saved Markdown/MyST structure and reference index
 
@@ -12,7 +12,7 @@ Commands:
   mcp                       Serve MCP over stdio or HTTP (mcp --help)
   notes                     List indexed files and titles
   search                    Filter notes by tags and frontmatter properties
-  backlinks <file[#anchor]> List incoming references to a document, anchor, or term
+  backlinks [file[#anchor]]  List incoming references to a document, anchor, or term
   sections <file>           List a document's section outline
   read-section <file>       Read one section by title, heading path, ID, label, or line
   read-lines <file>         Read exact saved source lines without refreshing the index
@@ -28,7 +28,7 @@ Commands:
 
 ${globalFooter}
 Output: readable text by default; --json for concise JSON; --debug for full records.
-Exit codes: 0 complete, 1 partial or error (diagnostics on stderr), 2 invalid arguments.
+Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 error or --strict partial, 2 invalid arguments.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 
 Run "markdown-chroma <command> --help" for command options and examples.
@@ -54,8 +54,13 @@ Root config files (optional):
         definitionHeading: Definition
     plugins:
       roles: { cite: ignore }
-      directives: { badge: ignore }
+      directives:
+        badge: ignore
+        term-def:
+          allowOptions: ["status", "rules"]
+          allowUnknownOptions: true
     check:
+      checks: ["file", "anchor", "term"]
       ignoreAnchors: ["^fb-"]
       excludeOutgoing: ["docs/archive/**"]
 
@@ -69,24 +74,27 @@ Examples:
   markdown-chroma index --rebuild --root ./notes --json
 `,
 
-  check: `Usage: markdown-chroma check [--include <glob>...] [--exclude <glob>...] [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...] [global options]
+  check: `Usage: markdown-chroma check [--checks <kinds>] [--include <glob>...] [--exclude <glob>...] [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...] [global options]
 
-Check Markdown/MyST links, directory links, anchors, and {term}/{ref} references.
-Exits 0 when no broken references or index errors are found, 1 otherwise.
+Check Markdown/MyST links, directory links, anchors, {term}/{ref} references, and citations.
+Exits 0 when no broken references in the selected checks (or blocking index errors) are found, 1 otherwise.
+With --strict, also exits 1 if any checked file has parse warnings/diagnostics.
 
 Options:
+  --checks <kinds>           Comma-separated check kinds: file,anchor,term,citation (default: all; repeatable)
   --include <glob>           Limit checked files to root-relative glob(s) (repeatable)
   --exclude <glob>           Exclude files from checking (repeatable)
   --exclude-outgoing <glob>  Skip outgoing link checks for matching files while keeping them as valid link targets (repeatable)
   --ignore-anchor <regex>    Ignore missing #anchor fragments matching regex (repeatable)
 
-Defaults for ignoreAnchors and excludeOutgoing can also be set under check: in chroma.index.yml.
+Defaults for checks, ignoreAnchors, and excludeOutgoing can also be set under check: in chroma.index.yml.
 Use --no-cache in CI/tests to run purely in memory without writing cache files.
 
 ${globalFooter}
 
 Examples:
   markdown-chroma check --root . --no-cache --json
+  markdown-chroma check --checks file,anchor --include "docs/**" --root .
   markdown-chroma check --include "docs/**" --exclude-outgoing "docs/archive/**" --ignore-anchor "^fb-" --root .
 `,
 
@@ -142,13 +150,15 @@ Examples:
   markdown-chroma search --has-property reviewed --json --root ./notes
 `,
 
-  backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor>] [--term <id>] [global options]
+  backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor>] [--term <id-or-name>] [global options]
+   or: markdown-chroma backlinks --term <id-or-name> [global options]
 
 List incoming references to a root-relative document path, heading/label anchor, or term.
+When <file> is omitted with --term, the defining document is looked up automatically.
 
 Options:
-  --anchor <anchor>   Restrict backlinks to one heading slug, label, or fragment (or pass file#anchor)
-  --term <id>         Restrict backlinks to one local or global term ID defined in <file>
+  --anchor <anchor>      Restrict backlinks to one heading slug, label, or fragment (or pass file#anchor)
+  --term <id-or-name>    Restrict backlinks to one local/global term ID or term name
 
 ${globalFooter}
 
@@ -156,6 +166,7 @@ Examples:
   markdown-chroma backlinks docs/guide.md --root ./notes
   markdown-chroma backlinks docs/guide.md#setup --json --root ./notes
   markdown-chroma backlinks glossary.md --term term-ast --json --root ./notes
+  markdown-chroma backlinks --term AST --json --root ./notes
 `,
 
   sections: `Usage: markdown-chroma sections <file> [global options]
@@ -280,7 +291,9 @@ Examples:
 
   terms: `Usage: markdown-chroma terms [file] [--glossary <id>] [--name <name>] [--reviewed true|false] [global options]
 
-List glossary and folder-glossary term definitions.
+List glossary and folder-glossary term definitions. Semicolon-separated term-def titles
+register each part as an alias, and :label:/allowOptions/allowUnknownOptions metadata is
+exposed under meta in --json output.
 
 Options:
   --glossary <id>         Filter by glossary global ID
@@ -298,6 +311,9 @@ Examples:
    or: markdown-chroma read-term --id <id>... [--source-hash <hash>] [global options]
 
 Read term definitions by canonical/alias/Korean/former name or by global IDs.
+Semicolon-separated term-def titles resolve by any part, and --json includes
+preserved metadata options (:label: and chroma.index.yml allowOptions/allowUnknownOptions)
+under meta.
 
 Options:
   --file <file>          Narrow name-based lookup to one root-relative file

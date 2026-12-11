@@ -82,8 +82,11 @@ test('CLI partial results and query failures keep text, retrieval JSON and debug
     const code = await runCli([...args, '--root', root], { stdout: value => { stdout += value; }, stderr: value => { stderr += value; } });
     return { code, stdout, stderr };
   };
-  const text = await cli('notes'); assert.equal(text.code, 1); assert.equal(text.stdout, '- Still readable (bad.md)\n'); assert.match(text.stderr, /bad.md/);
-  const json = await cli('notes', '--json'); assert.equal(json.code, 1); assertRetrievalResult(JSON.parse(json.stdout)); assert.equal(JSON.parse(json.stdout).complete, false);
+  const text = await cli('notes'); assert.equal(text.code, 0); assert.equal(text.stdout, '- Still readable (bad.md)\n'); assert.match(text.stderr, /bad.md/);
+  assert.equal((await cli('notes', '--strict')).code, 1);
+  const json = await cli('notes', '--json'); assert.equal(json.code, 0); assertRetrievalResult(JSON.parse(json.stdout)); assert.equal(JSON.parse(json.stdout).complete, false);
+  assert.equal(JSON.parse(json.stdout).diagnosticsCount, 1);
+  assert.equal((await cli('notes', '--json', '--strict')).code, 1);
   assert.ok(JSON.parse(json.stdout).issues.length); assert.doesNotMatch(json.stderr, /invalidFrontmatter/);
   const debug = await cli('notes', '--debug'); assert.equal(JSON.parse(debug.stdout).schemaVersion, 1); assert.match(debug.stderr, /invalidFrontmatter/);
   for (const command of ['backlinks', 'sections', 'read-section']) {
@@ -112,7 +115,9 @@ test('retrieval diagnostics are summarized and scoped while Node and debug retai
     return { code, stdout, stderr, json: () => JSON.parse(stdout) };
   };
   const list = await cli('notes', '--json');
-  assert.equal(list.code, 1); assert.equal(list.json().complete, false);
+  assert.equal(list.code, 0); assert.equal(list.json().complete, false);
+  assert.equal(list.json().diagnosticsCount, 2);
+  assert.equal((await cli('notes', '--json', '--strict')).code, 1);
   assert.equal(list.json().issues.length, 1); assert.match(list.json().issues[0].message, /2 files/);
   assert.equal(list.stderr.split('\n').filter(Boolean).length, 1);
   const healthy = await cli('sections', 'healthy.md', '--json');
@@ -123,15 +128,21 @@ test('retrieval diagnostics are summarized and scoped while Node and debug retai
   assert.ok(detailed.json().diagnostics.some((issue: any) => issue.file === 'broken.md'));
   assert.match(detailed.stderr, /unknown role/);
   const bad = await cli('sections', 'broken.md', '--json');
-  assert.equal(bad.code, 1); assert.deepEqual(bad.json().issues, [{ file: 'broken.md', message: 'Some content could not be fully indexed. Results may be partial.' }]);
+  assert.equal(bad.code, 0); assert.equal(bad.json().complete, false); assert.equal(bad.json().diagnosticsCount, 1);
+  assert.equal((await cli('sections', 'broken.md', '--json', '--strict')).code, 1);
+  assert.deepEqual(bad.json().issues, [{ file: 'broken.md', message: 'Some content could not be fully indexed. Results may be partial.' }]);
   const goodRead = await cli('read-section', 'mixed.md', '--title', 'Good', '--json');
   assert.equal(goodRead.code, 0); assert.equal(goodRead.json().complete, true); assert.equal(goodRead.stderr, '');
   const badRead = await cli('read-section', 'mixed.md', '--title', 'Broken', '--json');
-  assert.equal(badRead.code, 1); assert.equal(badRead.json().complete, false); assert.equal(badRead.json().issues.length, 1);
+  assert.equal(badRead.code, 0); assert.equal(badRead.json().complete, false); assert.equal(badRead.json().diagnosticsCount, 1);
+  assert.equal((await cli('read-section', 'mixed.md', '--title', 'Broken', '--json', '--strict')).code, 1);
+  assert.equal(badRead.json().issues.length, 1);
   assert.match(badRead.json().content, /\{unknown\}/);
   const term = await cli('read-term', 'AST', '--file', 'mixed.md', '--json');
   assert.equal(term.code, 0); assert.equal(term.json().complete, true);
-  assert.equal((await cli('read-term', 'AST', '--json')).code, 1); // Global name lookup may miss another definition in a broken document.
+  const globalTerm = await cli('read-term', 'AST', '--json');
+  assert.equal(globalTerm.code, 0); assert.equal(globalTerm.json().complete, false);
+  assert.equal((await cli('read-term', 'AST', '--json', '--strict')).code, 1); // Global name lookup may miss another definition in a broken document.
   const batch = await cli('read', '--id', 'mixed.md#term-ast', '--id', 'missing', '--json');
   assert.equal(batch.code, 1); assert.equal(batch.json().complete, false);
   assert.equal(batch.json().items[0].content, 'AST\n: Tree.\n'); assert.equal(batch.json().items[1].error.code, 'itemNotFound');

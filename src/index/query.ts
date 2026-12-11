@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { Minimatch } from 'minimatch';
+import { CHECK_KINDS, type CheckKind } from '../folder-glossary';
 import { matchesTermName } from './terms';
 import { MarkdownIndex, unresolved } from './project';
 import { readBatch } from './batch';
@@ -28,6 +29,7 @@ export const querySchemas = {
     exclude: z.array(text).min(1).optional(),
     excludeOutgoing: z.array(text).min(1).optional(),
     ignoreAnchors: z.array(text).min(1).optional(),
+    checks: z.array(z.enum(CHECK_KINDS)).min(1).optional(),
   }),
   diagnostics: z.strictObject({ ...scope, code: text.optional() }),
   notes: z.strictObject({ unresolved: z.boolean().optional() }),
@@ -35,7 +37,9 @@ export const querySchemas = {
     where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     hasProperty: z.array(text).min(1).optional(),
   }).refine(value => !!(value.tags?.length || value.hasProperty?.length || value.where !== undefined), 'At least one tag or property filter is required'),
-  backlinks: z.strictObject({ file, term: text.optional(), anchor: text.optional() }),
+  backlinks: z.strictObject({ file: file.optional(), term: text.optional(), anchor: text.optional() })
+    .refine(value => !!value.file || !!value.term, 'Specify a file or --term')
+    .refine(value => !value.anchor || !!value.file, 'anchor requires file'),
   sections: z.strictObject({ file }),
   'read-section': z.strictObject(sectionFields).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line'),
   'read-lines': z.strictObject({ file, startLine: z.number().int().min(1).max(1000000), endLine: z.number().int().min(1).max(1000000).optional(), sourceHash: text.optional() })
@@ -114,6 +118,7 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
         catch { throw new IndexError('invalidArguments', `Invalid --ignore-anchor regular expression: ${pattern}`); }
       });
       const inScope = (file: string) => (!includes || includes.some(m => m.match(file))) && !excludes.some(m => m.match(file));
+      const activeChecks = new Set<CheckKind>(query.arguments.checks ?? index.checkConfig.checks ?? CHECK_KINDS);
       const checked = documents.filter(document => inScope(document.file) && !excludeOutgoing.some(m => m.match(document.file)));
       const broken: { file: string; line: number; column: number; target: string; fragment?: string; kind: string; status: string; raw: string; message: string }[] = [];
       for (const document of checked) {
@@ -126,6 +131,11 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
             if (ignoreAnchors.some(pattern => pattern.test(decoded))) continue;
           }
           const isAnchor = status === 'found' && !!fragmentStatus;
+          const category: CheckKind = isAnchor || ref.kind === 'ref' ? 'anchor'
+            : ref.kind === 'term' ? 'term'
+            : ref.kind === 'citation' ? 'citation'
+            : 'file';
+          if (!activeChecks.has(category)) continue;
           const kind = isAnchor ? 'anchor' : ref.kind === 'link' ? 'file' : ref.kind;
           const reason = isAnchor ? `Target anchor #${ref.fragment} is ${fragmentStatus}`
             : `Target ${ref.target || ref.raw} is ${status}`;
@@ -136,9 +146,23 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
           });
         }
       }
-      const checkedFilesSet = new Set(checked.map(d => d.file));
-      const hasDiagnostics = index.data.diagnostics.length > 0 || checked.some(d => d.diagnostics.length > 0);
-      return envelope({ checkedFiles: checked.length, brokenCount: broken.length, broken }, !broken.length && !hasDiagnostics && (!includes || checkedFilesSet.size >= 0));
+      const checkedFileNames = checked.map(d => d.file);
+      const checkedDiagnostics = [...index.data.diagnostics, ...checked.flatMap(d => d.diagnostics)];
+      const nonBlockingCheckCodes = new Set([
+        'invalidFrontmatter',
+        'mystSyntax',
+        'pluginContentNotIndexed',
+        'pluginDefinitionsUnavailable',
+        'folderGlossary',
+        'bibliographyUnavailable',
+        'invalidBibliography',
+      ]);
+      const hasBlockingDiagnostics = index.data.diagnostics.length > 0
+        || checked.some(d => d.diagnostics.some(diag => !nonBlockingCheckCodes.has(diag.code)));
+      return envelope(
+        { checkedFiles: checked.length, brokenCount: broken.length, broken, checks: [...activeChecks], hasBlockingDiagnostics, checkedFileNames },
+        !broken.length && !checkedDiagnostics.length,
+      );
     }
     case 'diagnostics': {
       const fileFilter = query.arguments.file ? index.document(query.arguments.file).file : undefined;
@@ -188,6 +212,16 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
       return envelope({ file: document.file, section, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
     }
     case 'backlinks': {
+      if (!query.arguments.file) {
+        const selector = query.arguments.term!;
+        const allTerms = documents.flatMap(d => d.terms);
+        const exact = allTerms.filter(t => t.id === selector || t.localId === selector || t.identifier === selector);
+        const matches = exact.length ? exact : allTerms.filter(t => matchesTermName(t, selector));
+        if (!matches.length) throw new IndexError('termNotFound', `Term was not found: ${selector}`);
+        if (matches.length > 1) throw new IndexError('ambiguousTerm', `Multiple definitions match: ${selector}`, matches);
+        const document = index.document(matches[0].file);
+        return envelope({ file: document.file, backlinks: index.backlinks(document, matches[0].id) });
+      }
       let targetFile = query.arguments.file;
       let anchor = query.arguments.anchor;
       if (anchor === undefined && targetFile.includes('#') && !documents.some(d => d.file === targetFile)) {

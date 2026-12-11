@@ -29,19 +29,31 @@ const names = (value: unknown): string[] =>
   typeof value === 'string' ? value.split(',').map(name => name.trim()).filter(Boolean) : [];
 
 export const termOptionNames = { ko: 'ko', aliases: 'aliases', formerly: 'formerly', 'distinct-from': 'distinct-from' };
+export const defaultTermMetaOptions = ['label'] as const;
 
 /** Built-in and declarative syntax extensions emit the same definition nodes. */
-export function termDirective(name: string, keys = termOptionNames): DirectiveSpec {
+export function termDirective(
+  name: string,
+  keys = termOptionNames,
+  extraOptions: readonly string[] = defaultTermMetaOptions,
+  allowUnknownOptions = false,
+): DirectiveSpec {
+  const optionNames = [...new Set([...Object.values(keys), ...extraOptions])];
   return {
     name,
     arg: { type: String, required: true },
     body: { type: 'myst', required: true },
-    options: Object.fromEntries(Object.values(keys).map(key => [key, { type: String }])),
-    run: (data, file) => renderTerm(data, file, keys),
+    options: Object.fromEntries(optionNames.map(key => [key, { type: String }])),
+    run: (data, file) => renderTerm(data, file, keys, allowUnknownOptions),
   };
 }
 
-function renderTerm({ arg, body, options = {}, node }: Parameters<DirectiveSpec['run']>[0], file: VFile, keys: typeof termOptionNames): GenericNode[] {
+function renderTerm(
+  { arg, body, options = {}, node }: Parameters<DirectiveSpec['run']>[0],
+  file: VFile,
+  keys: typeof termOptionNames,
+  allowUnknownOptions = false,
+): GenericNode[] {
   const name = typeof arg === 'string' ? arg.trim() : '';
   const normalized = normalizeLabel(name);
   if (!normalized?.identifier) {
@@ -53,20 +65,45 @@ function renderTerm({ arg, body, options = {}, node }: Parameters<DirectiveSpec[
   const korean = options[keys.ko];
   const ko = typeof korean === 'string' ? korean.trim() : '';
   const seen = new Set([identifier, ...(ko ? [glossaryIdentifier(ko)] : [])]);
+  const titleAliases = name.includes(';')
+    ? name.split(';').map(part => part.trim()).filter(part => {
+        if (!part) return false;
+        const id = glossaryIdentifier(part);
+        if (id === 'term-' || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      })
+    : [];
   const alternates = (option: unknown) => names(option).filter(value => {
     const id = glossaryIdentifier(value);
     if (id === 'term-' || seen.has(id)) return false;
     seen.add(id);
     return true;
   });
-  const aliases = alternates(options[keys.aliases]), formerly = alternates(options[keys.formerly]);
+  const explicitAliases = alternates(options[keys.aliases]);
+  const aliases = [...titleAliases, ...explicitAliases];
+  const formerly = alternates(options[keys.formerly]);
   const related = names(options[keys['distinct-from']]);
+  const coreKeys = new Set<string>(Object.values(keys));
+  const meta: Record<string, string> = {};
+  for (const [optionKey, optionValue] of Object.entries(options)) {
+    if (coreKeys.has(optionKey) || Object.hasOwn(Object.prototype, optionKey)) continue;
+    if (typeof optionValue === 'string') meta[optionKey] = optionValue.trim();
+  }
+  if (allowUnknownOptions && Array.isArray(node.children)) {
+    for (const child of node.children as Node[]) {
+      if (child?.type !== 'mystOption' || typeof child.name !== 'string') continue;
+      const optionName = child.name === 'id' && child.location === 'inline' ? 'label' : child.name;
+      if (coreKeys.has(optionName) || Object.hasOwn(Object.prototype, optionName) || Object.hasOwn(meta, optionName)) continue;
+      meta[optionName] = child.value === true ? '' : String(child.value ?? '').trim();
+    }
+  }
   const fields: GenericNode[] = [];
   const field = (key: keyof typeof termLabels, values: GenericNode[]) => {
     if (values.length) fields.push({ type: 'definitionTerm', children: [detailLabel(key)] },
       { type: 'definitionDescription', children: values });
   };
-  field('aliases', aliases.length ? [text(aliases.join(', '))] : []);
+  field('aliases', explicitAliases.length ? [text(explicitAliases.join(', '))] : []);
   field('formerly', formerly.length ? [text(formerly.join(', '))] : []);
   field('related', related.flatMap((value, index) => [
     ...(index ? [text(', ')] : []),
@@ -79,7 +116,8 @@ function renderTerm({ arg, body, options = {}, node }: Parameters<DirectiveSpec[
   ] });
   return [{ type: 'definitionList', class: 'myst-term-definition', children: [
     { type: 'definitionTerm', standaloneTerm: true, identifier, label: name, html_id: `term-${normalized.html_id || normalized.identifier.replace(/ /g, '-')}`,
-      position: node.position, ...(ko && ko !== name ? { ko } : {}), aliases, formerly, children: [text(name)] },
+      position: node.position, ...(ko && ko !== name ? { ko } : {}), aliases, formerly,
+      ...(Object.keys(meta).length ? { meta } : {}), children: [text(name)] },
     { type: 'definitionDescription', children: description },
   ] }];
 }

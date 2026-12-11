@@ -9,7 +9,11 @@ export interface SectionOutline { title: string; id?: string; children?: Section
 /** Full Node/debug results retain snapshot diagnostics; retrieval status follows the requested scope. */
 export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   const all = result.diagnostics ?? [];
-  if ('broken' in result && 'checkedFiles' in result) return { complete: result.complete, diagnostics: all, issues: [] };
+  if ('broken' in result && 'checkedFiles' in result) {
+    const checkedSet = 'checkedFileNames' in result && Array.isArray(result.checkedFileNames) ? new Set(result.checkedFileNames as string[]) : undefined;
+    const scoped = checkedSet ? all.filter(issue => !issue.file || checkedSet.has(issue.file)) : all;
+    return { complete: result.complete, diagnostics: scoped, issues: [] };
+  }
   if ('summary' in result && 'entries' in result) return { complete: result.complete, diagnostics: result.entries, issues: [] };
   if ('expansion' in result) return { complete: result.complete, diagnostics: all, issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
   const globalTermSelection = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
@@ -205,7 +209,8 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   }
   else if ('terms' in result) data = { terms: result.terms.map(term => ({
     id: term.id, name: term.name, ...(term.ko ? { ko: term.ko } : {}), ...(term.aliases.length ? { aliases: term.aliases } : {}),
-    ...(term.formerly?.length ? { formerly: term.formerly } : {}), ...(term.reviewed === undefined ? {} : { reviewed: term.reviewed }), file: term.file,
+    ...(term.formerly?.length ? { formerly: term.formerly } : {}), ...(term.reviewed === undefined ? {} : { reviewed: term.reviewed }),
+    ...(term.meta && Object.keys(term.meta).length ? { meta: term.meta } : {}), file: term.file,
   })) };
   else if ('budget' in result) data = { items: result.items.map(item => item.status === 'error'
     ? { selector: presentSelection(item.selector), error: presentError(item.error) }
@@ -214,7 +219,13 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
     ...(result.items.some(item => item.status === 'omitted') ? { budget: result.budget } : {}) };
   else data = { items: result.items.map(item => item.status === 'error' ? { selector: item.selector, error: presentError(item.error) }
     : { kind: item.kind, file: item.file, ...(item.name ? { name: item.name } : {}),
-      ...('reviewed' in item && item.reviewed !== undefined ? { reviewed: item.reviewed } : {}), content: item.content }) };
+      ...('reviewed' in item && item.reviewed !== undefined ? { reviewed: item.reviewed } : {}),
+      ...('meta' in item && item.meta && Object.keys(item.meta).length ? { meta: item.meta } : {}), content: item.content }) };
   const status = retrievalStatus(result, query);
-  return { complete: status.complete, ...data, ...(status.issues.length ? { issues: status.issues } : {}) };
+  return {
+    complete: status.complete,
+    ...(status.diagnostics.length && !('entries' in result) ? { diagnosticsCount: status.diagnostics.length } : {}),
+    ...data,
+    ...(status.issues.length ? { issues: status.issues } : {}),
+  };
 }

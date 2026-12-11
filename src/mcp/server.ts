@@ -8,7 +8,7 @@ export const mcpTools = [
   ['index_documents', 'index', 'Refresh available saved documents and return their count. Source files are never changed.'],
   ['list_notes', 'notes', 'List document files and titles. unresolved selects notes with unresolved references.'],
   ['search_notes', 'search', 'Search tags and typed frontmatter properties with AND semantics. Tags include descendants unless exactTag is true; where matches scalars or array members.'],
-  ['get_backlinks', 'backlinks', 'List incoming references to a document, optionally restricted to a term ID.'],
+  ['get_backlinks', 'backlinks', 'List incoming references to a document or anchor, or omit file when passing term (ID or name) to resolve the defining document automatically.'],
   ['list_sections', 'sections', 'List a document’s title hierarchy. Read a title, or use its full headingPath if duplicated. A [preamble] item uses id preamble.'],
   ['read_section', 'read-section', 'Read original Markdown by exact title, headingPath, id, label OR a line observed in grep/rg results. Duplicate titles return candidate paths; identical paths return IDs. Includes children by default.'],
   ['read_lines', 'read-lines', 'Read exact saved source from startLine through endLine (inclusive). Default is 20 lines from startLine, clamped at EOF. Uses observed source line locations; no parsing or index refresh.'],
@@ -17,7 +17,7 @@ export const mcpTools = [
   ['list_images', 'images', 'Find images by source, alt text and caption, with their file and owning headingPath. Read the owning section for context; no image bytes.'],
   ['list_glossaries', 'glossaries', 'List MyST glossary containers across the root or a document, with global IDs and term counts.'],
   ['list_terms', 'terms', 'List term definitions across the root or a document. Filter by glossary ID, exact normalized name or alias, or reviewed status. Omit reviewed to include all definitions.'],
-  ['read_terms', 'read-term', 'Read definitions by canonical, Korean, alternate, or former names OR global ids in request order. file disambiguates names. Ambiguous names return candidates; missing selections preserve successful results.'],
+  ['read_terms', 'read-term', 'Read definitions by canonical, Korean, alternate, or former names (including semicolon-separated title parts) OR global ids in request order. file disambiguates names. Ambiguous names return candidates; missing selections preserve successful results; preserved option metadata appears under meta.'],
   ['read_glossaries', 'read-glossary', 'Read a glossary by file and its owning section title or headingPath, or select global ids in request order. Includes directive syntax and all definitions.'],
   ['read_items', 'read', 'Batch-read selections: section by file/title or headingPath (own body by default), term by name and optional file. Overlapping source is merged; maxChars defaults to 12000 Unicode characters. Whole groups exceeding budget are omitted and reported; later groups may still fit. Alternatively read term/glossary ids with existing behavior.'],
 ] as const satisfies readonly (readonly [string, QueryCommand, string])[];
