@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.10
+
+- Support per-directive `allowOptions` and `allowUnknownOptions` in `chroma.index.yml` (plus default `:label:` on `term-def`), suppressing unexpected-option warnings and exposing preserved option metadata under `meta` in `terms --json` and `read-term --json`.
+- Add `check --checks <kinds>` and `chroma.index.yml` `check.checks` (`file`, `anchor`, `term`, `citation`) to select which reference categories fail `check`.
+- Separate query command exit codes from unrelated repository warnings: query commands exit `0` when requested results succeed (retaining `complete: false` and `diagnosticsCount` in `--json`), and exit `1` on partial states only with `--strict` or per-item errors.
+- Ignore numeric `@...` tokens such as `@2.6` when parsing citations, and continue indexing headings, anchors, outgoing links, and `{term}` references when a file has YAML frontmatter errors.
+- Register `;`-separated `term-def` titles as individual aliases, allow omitting `<file>` in `markdown-chroma backlinks --term <id-or-name>`, and add `markdown-chroma --tutorial` and `markdown-chroma --plugin-tutorial` guides.
+
 ## 0.2.9
 
 - Add `markdown-chroma check` for headless CI/test link verification with `--include`, `--exclude`, `--exclude-outgoing`, `--ignore-anchor`, `--no-cache`, and JSON output, plus declarative `check.ignoreAnchors` and `check.excludeOutgoing` rules in `chroma.index.yml`.

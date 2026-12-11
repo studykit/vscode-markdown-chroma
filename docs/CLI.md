@@ -12,15 +12,16 @@ Install Node.js 20 or later, then install the public npm package:
 npm install -g markdown-chroma
 markdown-chroma --help
 markdown-chroma --tutorial
+markdown-chroma --plugin-tutorial
 ```
 
 This installs both `markdown-chroma` and `markdown-chroma-mcp` from the same package. To run the CLI without a global installation:
 
 ```sh
-npx --yes markdown-chroma@0.2.9 notes --root ./notes
+npx --yes markdown-chroma@0.2.10 notes --root ./notes
 ```
 
-Use a specific version in automated setups. You can also install a downloaded archive with `npm install -g ./markdown-chroma-0.2.9.tgz`. For building from source, see [developer setup](../AGENTS.md).
+Use a specific version in automated setups. You can also install a downloaded archive with `npm install -g ./markdown-chroma-0.2.10.tgz`. For building from source, see [developer setup](../AGENTS.md).
 
 ## Start with your notes folder
 
@@ -244,6 +245,36 @@ Queries also refresh saved-file snapshots, so watch is optional. Unsaved edits b
 Ordinary queries report one short summary when relevant content could not be fully indexed. File and section reads ignore unrelated parsing issues elsewhere in the project; global searches and backlinks remain project-wide. Use `markdown-chroma index --root ./notes --debug` for all diagnostic messages. Detailed output uses project-wide status, so its exit code may differ from a successful scoped read.
 
 ## MyST project plugins
+
+### Add a local plugin
+
+Register an ESM `.js`/`.mjs` plugin in `myst.yml` under `project.plugins`:
+
+```yaml
+version: 1
+project:
+  plugins:
+    - ./plugins/custom.mjs
+```
+
+```javascript
+// plugins/custom.mjs
+import { u } from 'unist-builder';
+
+export default {
+  directives: [{
+    name: 'greeting',
+    arg: { type: String, required: true },
+    run(data) {
+      return [u('paragraph', [u('text', `Hello, ${data.arg}!`)])];
+    },
+  }],
+};
+```
+
+Indexing inspects plugin names statically without executing code. To expand an occurrence on demand in CLI, pass `--allow-project-plugins` to `expand-directive` (`markdown-chroma expand-directive guide.md --line 42 --allow-project-plugins`). For custom term directives without code execution, declare option mappings under `project.settings.markdown_chroma.term_directives` in `myst.yml`. See [Preview project plugins](PREVIEW.md#project-defined-myst-plugins) for VS Code Preview and Python plugin details.
+
+### Static inspection and `chroma.index.yml`
 
 Local plugins registered in `project.plugins` in `myst.yml` or `myst.yaml` are inspected automatically, without executing their code. Chroma recognizes literal role/directive names and aliases from JavaScript default exports and executable Python plugins with a top-level literal `plugin` dictionary. Paths follow the configuration file that declares them, including inherited configuration.
 
