@@ -11,6 +11,7 @@ Install Node.js 20 or later, then install the public npm package:
 ```sh
 npm install -g markdown-chroma
 markdown-chroma --help
+markdown-chroma --tutorial
 ```
 
 This installs both `markdown-chroma` and `markdown-chroma-mcp` from the same package. To run the CLI without a global installation:

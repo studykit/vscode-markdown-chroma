@@ -31,6 +31,7 @@ Output: readable text by default; --json for concise JSON; --debug for full reco
 Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 error or --strict partial, 2 invalid arguments.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 
+Run "markdown-chroma --tutorial" for an agent workflow guide.
 Run "markdown-chroma <command> --help" for command options and examples.
 See "markdown-chroma index --help" for .chromaignore and chroma.index.yml.
 `;
@@ -367,3 +368,68 @@ Examples:
 export function formatHelp(command?: string): string {
   return (command && commandHelp[command]) || rootHelp;
 }
+
+export const tutorialText = `Markdown Chroma — Agent Workflow Tutorial
+
+Use Markdown Chroma to inspect Obsidian and MyST Markdown structure,
+backlinks, glossaries, and broken references on saved files without VS Code.
+Pass --root <dir> if the target folder is not the current working directory.
+
+1. Search + structural reads (avoid loading whole files)
+   - Literal text search: use rg/grep first, then read only the owning section or lines:
+       rg -n "before delegating" docs/
+       markdown-chroma read-section docs/guide.md --line 42
+       markdown-chroma read-lines docs/guide.md --start 40 --end 60
+   - Browse headings first, then read by exact title or heading path:
+       markdown-chroma sections docs/guide.md --json
+       markdown-chroma read-section docs/guide.md --title "Setup" --no-children
+       markdown-chroma read-section docs/guide.md --heading-path '["Setup","macOS"]'
+   - Batch-read multiple sections/terms (merges overlaps, enforces --max-chars):
+       markdown-chroma read --select '[{"kind":"section","file":"docs/guide.md","title":"Setup"},{"kind":"term","name":"AST"}]'
+
+2. Backlinks and glossary terms
+   - Document or heading/anchor backlinks:
+       markdown-chroma backlinks docs/guide.md --json
+       markdown-chroma backlinks docs/guide.md#setup --json
+   - Term backlinks (file is optional; resolves local/global ID or term name):
+       markdown-chroma backlinks --term term-ast --json
+       markdown-chroma backlinks --term "Worker session" --json
+   - List and read term definitions (including ; multi-term titles and meta options):
+       markdown-chroma terms --json
+       markdown-chroma read-term "Starter" --json
+
+3. Verify links and inspect diagnostics
+   - Check selected link categories in CI without writing cache files:
+       markdown-chroma check --no-cache --include "docs/**" --checks file,anchor --json
+   - Available --checks values: file, anchor, term, citation (default: all four).
+   - Summarize index warnings/errors without dumping records:
+       markdown-chroma diagnostics --code mystSyntax --json
+   - Numeric tokens like @2.6 are ignored as citations; files with invalid YAML
+     frontmatter still index headings, anchors, links, and {term} references.
+
+4. Project configuration (.chromaignore and chroma.index.yml at --root)
+   - .chromaignore: standard .gitignore patterns (e.g. .git/, node_modules/, _build/).
+   - chroma.index.yml (version: 1):
+       version: 1
+       plugins:
+         roles: { cite: ignore }
+         directives:
+           badge: ignore
+           term-def:
+             allowOptions: ["status", "rules"]
+             allowUnknownOptions: true
+       check:
+         checks: ["file", "anchor", "term"]
+         ignoreAnchors: ["^fb-"]
+         excludeOutgoing: ["docs/archive/**"]
+   - Allowed/unknown term-def options suppress unexpected-option warnings and appear
+     under "meta" in terms --json and read-term --json.
+
+5. Output formats and exit codes
+   - Default output: readable text; --json: concise agent JSON; --debug: full records.
+   - Query commands (notes, search, backlinks, sections, read-*, tables, images,
+     glossaries, terms) exit 0 when requested results succeed despite unrelated
+     parse warnings; --json still includes "complete" and "diagnosticsCount".
+   - Pass --strict to treat any scoped partial diagnostic as exit 1.
+   - Exit codes: 0 ok, 1 error / check failure / --strict partial, 2 invalid arguments.
+`;
