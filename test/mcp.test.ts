@@ -73,7 +73,9 @@ test('stdio MCP discovers retrieval and expansion tools with API parity, partial
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const result = await client.callTool({ name, arguments: args });
       const text = result.content[0]; assert.equal(text.type, 'text');
-      if (text.type === 'text' && result.structuredContent) assert.deepEqual(JSON.parse(text.text), result.structuredContent);
+      if (text.type === 'text' && result.structuredContent) {
+        assert.ok(text.text.length > 0 && !text.text.startsWith('{'), 'default structured mode returns concise summary text');
+      }
       if (result.structuredContent) assertRetrievalResult(result.structuredContent);
       return { ...result, data: result.structuredContent as any };
     };
@@ -88,6 +90,7 @@ test('stdio MCP discovers retrieval and expansion tools with API parity, partial
     const queries: [string, IndexQuery][] = [
       ['list_notes', { command: 'notes', arguments: {} }],
       ['search_notes', { command: 'search', arguments: { tags: ['project'], where: { status: 'draft' } } }],
+      ['search_text', { command: 'search-text', arguments: { pattern: 'Child body', includeContent: true } }],
       ['read_lines', { command: 'read-lines', arguments: { file: 'guide.md', startLine: 1, endLine: 3 } }],
       ['read_section', { command: 'read-section', arguments: { file: 'guide.md', line: 8 } }],
       ['read_frontmatter', { command: 'read-frontmatter', arguments: { file: 'guide.md' } }],
@@ -188,7 +191,31 @@ test('CLI mcp entry speaks legacy stdio, emits only JSON and exits on EOF', { ti
 });
 
 test('MCP startup rejects invalid roots and arguments without stdout', async () => {
-  for (const args of [['--root', '/nonexistent/chroma-test-root'], ['--root'], ['--unknown']]) {
+  for (const args of [['--root', '/nonexistent/chroma-test-root'], ['--root'], ['--unknown'], ['--response-format', 'yaml']]) {
     await assert.rejects(execute(process.execPath, [path.resolve('dist/mcp.cjs'), ...args]), (error: any) => error.stdout === '' && /invalidRoot|invalidArguments/.test(error.stderr));
   }
+});
+
+test('MCP --response-format text and both modes control content vs structuredContent', { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const mode of ['text', 'both'] as const) {
+      const client = new Client({ name: `chroma-${mode}`, version: '1.0.0' });
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.resolve('dist/mcp.cjs'), '--root', f.root, '--cache-dir', f.cache, '--response-format', mode],
+        stderr: 'pipe',
+      });
+      await client.connect(transport);
+      try {
+        const res = await client.callTool({ name: 'list_notes', arguments: {} });
+        const text = res.content[0]; assert.equal(text.type, 'text');
+        const parsed = text.type === 'text' ? JSON.parse(text.text) : undefined;
+        assert.equal(parsed.notes.length, 2);
+        assertRetrievalResult(parsed);
+        if (mode === 'text') assert.equal(res.structuredContent, undefined);
+        else assert.deepEqual(parsed, res.structuredContent);
+      } finally { await client.close(); }
+    }
+  } finally { await f.cleanup(); }
 });

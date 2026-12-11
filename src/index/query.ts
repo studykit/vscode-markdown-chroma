@@ -5,7 +5,8 @@ import { matchesTermName } from './terms';
 import { MarkdownIndex, unresolved } from './project';
 import { readBatch } from './batch';
 import { expandDirective, type ExpansionOptions } from './expansion';
-import { IndexError, errorRecord, SCHEMA_VERSION, normalizeTag, type Diagnostic, type Glossary, type Term } from './types';
+import { extract } from './parser';
+import { IndexError, errorRecord, isPartialDiagnostic, SCHEMA_VERSION, normalizeTag, type Diagnostic, type DocumentIndex, type Glossary, type Term } from './types';
 export { errorRecord } from './types';
 
 const text = z.string().min(1);
@@ -33,6 +34,15 @@ export const querySchemas = {
   }),
   diagnostics: z.strictObject({ ...scope, code: text.optional() }),
   notes: z.strictObject({ unresolved: z.boolean().optional() }),
+  'search-text': z.strictObject({
+    pattern: text,
+    file: file.optional(),
+    regex: z.boolean().optional(),
+    caseSensitive: z.boolean().optional(),
+    includeContent: z.boolean().optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+    maxChars: z.number().int().min(1).max(200000).optional(),
+  }),
   search: z.strictObject({ tags: z.array(text).min(1).optional(), exactTag: z.boolean().optional(),
     where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     hasProperty: z.array(text).min(1).optional(),
@@ -72,11 +82,21 @@ export type QueryResult = Awaited<ReturnType<typeof executeQuery>> | Awaited<Ret
 export class IndexService {
   private readonly index: MarkdownIndex;
   private pending: Promise<unknown> = Promise.resolve();
+  private watchActive = false;
+  private watchHealthy = false;
+  private watchDirty = false;
+  private watchMutationSeq = 0;
   constructor(root?: string, cacheDirectory?: string, private readonly expansionOptions: ExpansionOptions & { noCache?: boolean } = {}) {
     this.index = new MarkdownIndex(root, cacheDirectory, { noCache: expansionOptions.noCache });
   }
   get root() { return this.index.root; }
   get cacheFile() { return this.index.cacheFile; }
+  setWatchActive(active: boolean) {
+    this.watchActive = active;
+    if (!active) { this.watchHealthy = false; this.watchDirty = false; }
+  }
+  setWatchHealthy(healthy: boolean) { this.watchHealthy = healthy; }
+  markWatchDirty() { this.watchDirty = true; this.watchMutationSeq++; }
   execute(query: IndexQuery, options: { signal?: AbortSignal } = {}): Promise<QueryResult> {
     const schema = querySchemas[query.command];
     if (!schema) return Promise.reject(new IndexError('invalidArguments', 'Unknown query command.'));
@@ -85,14 +105,198 @@ export class IndexService {
     const validated = { command: query.command, arguments: parsed.data } as IndexQuery;
     const operation = this.pending.then(async () => {
       options.signal?.throwIfAborted();
-      if (validated.command !== 'read-lines')
+      if (validated.command === 'read-lines') return executeQuery(this.index, validated);
+      const singleFile = singleFileTarget(validated);
+      if (singleFile !== undefined) {
+        const fast = this.executeSingleFile(validated, singleFile);
+        if (fast !== undefined) return fast;
+      }
+      const canUseWatchMemory = validated.command !== 'index'
+        && this.watchActive
+        && this.watchHealthy
+        && !this.watchDirty
+        && this.index.hasFreshInMemorySnapshot();
+      if (!canUseWatchMemory) {
+        const seq = this.watchMutationSeq;
         await this.index.refresh(validated.command === 'index' && !!validated.arguments.rebuild, options.signal);
+        if (this.watchActive && this.watchHealthy && this.watchMutationSeq === seq) this.watchDirty = false;
+      }
       options.signal?.throwIfAborted();
       if (validated.command === 'expand-directive') return expandDirective(this.index, validated.arguments, this.expansionOptions, options.signal);
       return executeQuery(this.index, validated);
     });
     this.pending = operation.catch(() => undefined);
     return operation;
+  }
+
+  private executeSingleFile(query: IndexQuery, rawFile: string): QueryResult | undefined {
+    const reuse = this.watchActive && this.watchHealthy && !this.watchDirty ? this.index.canReuseInMemorySingleFile(rawFile) : undefined;
+    let document: DocumentIndex;
+    let scanDiagnostics: Diagnostic[];
+    let singleFileMode = false;
+    if (reuse) {
+      document = reuse;
+      scanDiagnostics = this.index.scanErrors;
+    } else {
+      const loaded = this.index.loadSingleDocument(rawFile);
+      document = loaded.document;
+      scanDiagnostics = loaded.scanDiagnostics;
+      singleFileMode = true;
+      if (query.command === 'images' && !this.index.resolveImagesLocally(document)) return undefined;
+    }
+    return executeDocumentQuery(this.index, document, [...scanDiagnostics, ...document.diagnostics], query, singleFileMode);
+  }
+}
+
+function singleFileTarget(query: IndexQuery): string | undefined {
+  switch (query.command) {
+    case 'sections':
+    case 'read-section':
+    case 'read-frontmatter':
+      return query.arguments.file;
+    case 'tables':
+    case 'images':
+    case 'search-text':
+      return query.arguments.file;
+    default:
+      return undefined;
+  }
+}
+
+interface SearchTextMatchItem { line: number; text: string }
+interface SearchTextResultEntry {
+  file: string;
+  sectionId: string;
+  title: string;
+  headingPath: string[];
+  startLine: number;
+  endLine: number;
+  sourceHash: string;
+  matches: SearchTextMatchItem[];
+  content?: string;
+  omitted?: true;
+  reason?: 'budget';
+  requiredChars?: number;
+}
+
+function executeSearchText(
+  index: MarkdownIndex,
+  documents: DocumentIndex[],
+  diagnostics: Diagnostic[],
+  args: QueryArguments<'search-text'>,
+  singleFileMode = false,
+) {
+  let matcher: ((line: string) => boolean);
+  if (args.regex) {
+    let re: RegExp;
+    try { re = new RegExp(args.pattern, args.caseSensitive ? '' : 'i'); }
+    catch { throw new IndexError('invalidArguments', `Invalid --regex pattern: ${args.pattern}`); }
+    matcher = line => re.test(line);
+  } else {
+    const needle = args.caseSensitive ? args.pattern : args.pattern.toLowerCase();
+    matcher = args.caseSensitive ? line => line.includes(needle) : line => line.toLowerCase().includes(needle);
+  }
+  const limit = args.limit ?? 50;
+  const maxChars = args.maxChars ?? 12000;
+  const results: SearchTextResultEntry[] = [];
+  const docSources = new Map<string, string>();
+  let totalMatches = 0;
+  let truncated = false;
+  for (const doc of documents) {
+    if (!doc.sourceHash) continue;
+    let source: string;
+    try { source = index.readSourceText(doc.file, singleFileMode); }
+    catch { continue; }
+    const rawLines = source.split('\n');
+    const lineCount = rawLines.length - Number(source.endsWith('\n'));
+    const bySection = new Map<string, SearchTextResultEntry>();
+    for (let i = 0; i < lineCount; i++) {
+      const rawLine = rawLines[i].replace(/\r$/, '');
+      if (!matcher(rawLine)) continue;
+      totalMatches++;
+      const lineNo = i + 1;
+      const section = doc.sections.find(s => s.startLine <= lineNo && s.ownEndLine >= lineNo);
+      const sectionId = section?.id ?? 'frontmatter';
+      const existing = bySection.get(sectionId);
+      if (existing) {
+        if (existing.matches.length < 5) existing.matches.push({ line: lineNo, text: rawLine.slice(0, 200) });
+        continue;
+      }
+      if (results.length >= limit) {
+        truncated = true;
+        continue;
+      }
+      const startLine = section?.startLine ?? 1;
+      const endLine = section?.ownEndLine ?? Math.max(1, (doc.sections[0]?.startLine ?? lineCount + 1) - 1);
+      const entry: SearchTextResultEntry = {
+        file: doc.file,
+        sectionId,
+        title: section ? (section.id === 'preamble' ? '[preamble]' : section.title) : '[frontmatter]',
+        headingPath: section?.headingPath ?? [],
+        startLine,
+        endLine,
+        sourceHash: doc.sourceHash,
+        matches: [{ line: lineNo, text: rawLine.slice(0, 200) }],
+      };
+      bySection.set(sectionId, entry);
+      results.push(entry);
+      docSources.set(doc.file, source);
+    }
+  }
+  let usedChars = 0;
+  let hasOmission = false;
+  if (args.includeContent) {
+    for (const entry of results) {
+      const source = docSources.get(entry.file)!;
+      const content = extract(source, entry.startLine, entry.endLine);
+      let requiredChars = 0;
+      for (const _ch of content) requiredChars++;
+      if (usedChars + requiredChars > maxChars) {
+        entry.omitted = true;
+        entry.reason = 'budget';
+        entry.requiredChars = requiredChars;
+        hasOmission = true;
+      } else {
+        usedChars += requiredChars;
+        entry.content = content;
+      }
+    }
+  }
+  const complete = !diagnostics.some(isPartialDiagnostic) && !hasOmission;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    complete,
+    ...(diagnostics.length ? { diagnostics } : {}),
+    totalMatches,
+    ...(truncated ? { truncated: true } : {}),
+    results,
+    ...(args.includeContent ? { charBudget: { maxChars, usedChars } } : {}),
+  };
+}
+
+function executeDocumentQuery(index: MarkdownIndex, document: DocumentIndex, diagnostics: Diagnostic[], query: IndexQuery, singleFileMode: boolean) {
+  const envelope = <T extends object>(result: T, complete = !diagnostics.some(isPartialDiagnostic)): T & { schemaVersion: number; complete: boolean; diagnostics?: Diagnostic[] } =>
+    ({ schemaVersion: SCHEMA_VERSION, complete, ...result, ...(diagnostics.length ? { diagnostics } : {}) });
+  switch (query.command) {
+    case 'sections': return envelope({ file: document.file, sourceHash: document.sourceHash, sections: document.sections });
+    case 'read-frontmatter': return envelope({ file: document.file, sourceHash: document.sourceHash, ...index.readFrontmatter(document, query.arguments.sourceHash, singleFileMode) });
+    case 'read-section': {
+      const args = query.arguments;
+      const section = args.line === undefined
+        ? index.section(document, args.id, args.label, args.title, args.headingPath) : index.sectionAtLine(document, args.line);
+      const includeChildren = args.includeChildren !== false;
+      const endLine = includeChildren ? section.endLine : section.ownEndLine;
+      const content = index.read({ ...section, file: document.file, sourceHash: document.sourceHash }, args.sourceHash, endLine, singleFileMode);
+      return envelope({ file: document.file, section, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+    }
+    case 'tables':
+    case 'images': {
+      const section = query.arguments.section ? index.section(document, query.arguments.section) : undefined;
+      const inSection = (item: { startLine: number }) => !section || (item.startLine >= section.startLine && item.startLine <= section.endLine);
+      return query.command === 'tables' ? envelope({ tables: document.tables.filter(inSection) }) : envelope({ images: document.images.filter(inSection) });
+    }
+    case 'search-text': return executeSearchText(index, [document], diagnostics, query.arguments, singleFileMode);
+    default: throw new IndexError('internalError', 'Unsupported single-file query.');
   }
 }
 
@@ -161,7 +365,7 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
         || checked.some(d => d.diagnostics.some(diag => !nonBlockingCheckCodes.has(diag.code)));
       return envelope(
         { checkedFiles: checked.length, brokenCount: broken.length, broken, checks: [...activeChecks], hasBlockingDiagnostics, checkedFileNames },
-        !broken.length && !checkedDiagnostics.length,
+        !broken.length && !checkedDiagnostics.some(isPartialDiagnostic),
       );
     }
     case 'diagnostics': {
@@ -193,23 +397,20 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
         sourceHash: document.sourceHash, properties: document.properties, tags: document.tags, aliases: document.aliases,
         sectionCount: document.sections.length, tableCount: document.tables.length, imageCount: document.images.length, glossaryCount: document.glossaries.length, termCount: document.terms.length,
         outgoing: document.outgoing, diagnostics: document.diagnostics }));
-      return envelope({ root: index.root, notes });
+      const skippedFrontmatterCount = query.command === 'search'
+        ? documents.filter(d => d.diagnostics.some(diag => diag.code === 'invalidFrontmatter' && diag.severity === 'error')).length
+        : 0;
+      return envelope({ root: index.root, ...(skippedFrontmatterCount > 0 ? { skippedFrontmatterCount } : {}), notes });
     }
-    case 'sections': {
-      const document = index.document(query.arguments.file);
-      return envelope({ file: document.file, sourceHash: document.sourceHash, sections: document.sections });
+    case 'search-text': {
+      const scoped = query.arguments.file ? [index.document(query.arguments.file)] : documents;
+      return executeSearchText(index, scoped, index.diagnostics, query.arguments);
     }
-    case 'read-frontmatter': {
-      const document = index.document(query.arguments.file);
-      return envelope({ file: document.file, sourceHash: document.sourceHash, ...index.readFrontmatter(document, query.arguments.sourceHash) });
-    }
+    case 'sections':
+    case 'read-frontmatter':
     case 'read-section': {
-      const args = query.arguments, document = index.document(args.file), section = args.line === undefined
-        ? index.section(document, args.id, args.label, args.title, args.headingPath) : index.sectionAtLine(document, args.line);
-      const includeChildren = args.includeChildren !== false;
-      const endLine = includeChildren ? section.endLine : section.ownEndLine;
-      const content = index.read({ ...section, file: document.file, sourceHash: document.sourceHash }, args.sourceHash, endLine);
-      return envelope({ file: document.file, section, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+      const document = index.document(query.arguments.file);
+      return executeDocumentQuery(index, document, index.diagnostics, query, false);
     }
     case 'backlinks': {
       if (!query.arguments.file) {

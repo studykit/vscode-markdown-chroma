@@ -12,6 +12,7 @@ Commands:
   mcp                       Serve MCP over stdio or HTTP (mcp --help)
   notes                     List indexed files and titles
   search                    Filter notes by tags and frontmatter properties
+  search-text <pattern>     Search saved Markdown lines and map matches to heading paths
   backlinks [file[#anchor]]  List incoming references to a document, anchor, or term
   sections <file>           List a document's section outline
   read-section <file>       Read one section by title, heading path, ID, label, or line
@@ -27,8 +28,10 @@ Commands:
   read                      Batch-read sections, terms, or glossaries
 
 ${globalFooter}
+Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or the OS user cache directory (not the project root).
+MCP-style command aliases (e.g. list-notes, search_text, read-terms, get-backlinks) are also accepted.
 Output: readable text by default; --json for concise JSON; --debug for full records.
-Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 error or --strict partial, 2 invalid arguments.
+Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 error or --strict issue, 2 invalid arguments.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 
 Run "markdown-chroma --tutorial" for an agent workflow guide.
@@ -65,6 +68,11 @@ Root config files (optional):
       checks: ["file", "anchor", "term"]
       ignoreAnchors: ["^fb-"]
       excludeOutgoing: ["docs/archive/**"]
+    frontmatter:
+      lenient: true
+
+Default cache directory: MARKDOWN_CHROMA_CACHE_DIR, or OS user cache (~/Library/Caches/markdown-chroma,
+%LOCALAPPDATA%\\markdown-chroma, or ~/.cache/markdown-chroma). Repository roots are kept clean by default.
 
 Find the packaged MyST book glossary guide from the directory that installed Chroma:
   node -p "require.resolve('markdown-chroma/docs/myst-folder-glossary.md')"
@@ -145,11 +153,34 @@ Options:
   --where <JSON>          JSON object of exact property values (string, number, boolean, or null)
   --has-property <name>   Require frontmatter property presence (repeatable)
 
+Files with unrecoverable invalidFrontmatter errors are excluded from property filters and
+reported via skippedFrontmatterCount in --json (and stderr in text mode). Unquoted top-level
+colons in scalar YAML values are recovered with a non-blocking warning by default.
+
 ${globalFooter}
 
 Examples:
   markdown-chroma search --tag project --where '{"status":"draft"}' --root ./notes
   markdown-chroma search --has-property reviewed --json --root ./notes
+`,
+
+  'search-text': `Usage: markdown-chroma search-text <pattern> [file] [--regex] [--case-sensitive] [--include-content] [--limit <n>] [--max-chars <n>] [global options]
+
+Search saved Markdown lines for a literal substring or regular expression, grouping matches
+by owning heading path. Pass [file] to use the single-file fast path without loading the workspace index.
+
+Options:
+  --regex              Treat <pattern> as a JavaScript regular expression
+  --case-sensitive     Require exact case match (default: case-insensitive)
+  --include-content    Include each matching section's own body (bounded by --max-chars)
+  --limit <n>          Maximum matching sections to return (1–500, default: 50)
+  --max-chars <n>      Unicode character budget for --include-content (default: 12000)
+
+${globalFooter}
+
+Examples:
+  markdown-chroma search-text "Variables inside values" docs/prd/guide.md --include-content --json
+  markdown-chroma search-text "before_delegat" --regex --limit 20 --root ./notes
 `,
 
   backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor>] [--term <id-or-name>] [global options]
@@ -377,11 +408,14 @@ backlinks, glossaries, and broken references on saved files without VS Code.
 Pass --root <dir> if the target folder is not the current working directory.
 
 1. Search + structural reads (avoid loading whole files)
-   - Literal text search: use rg/grep first, then read only the owning section or lines:
+   - Combined text search + section lookup (single tool call):
+       markdown-chroma search-text "before delegating" --include-content --json
+       markdown-chroma search-text "Variables" docs/guide.md --include-content --json
+   - Literal text search with rg/grep + targeted read:
        rg -n "before delegating" docs/
        markdown-chroma read-section docs/guide.md --line 42
        markdown-chroma read-lines docs/guide.md --start 40 --end 60
-   - Browse headings first, then read by exact title or heading path:
+   - Browse headings first (single-file fast path), then read by exact title or heading path:
        markdown-chroma sections docs/guide.md --json
        markdown-chroma read-section docs/guide.md --title "Setup" --no-children
        markdown-chroma read-section docs/guide.md --heading-path '["Setup","macOS"]'
@@ -425,14 +459,17 @@ Pass --root <dir> if the target folder is not the current working directory.
          excludeOutgoing: ["docs/archive/**"]
    - Allowed/unknown term-def options suppress unexpected-option warnings and appear
      under "meta" in terms --json and read-term --json.
+   - Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or your OS user cache directory, so
+     normal queries stay fast without writing files into the repository root.
 
 5. Output formats and exit codes
    - Default output: readable text; --json: concise agent JSON; --debug: full records.
-   - Query commands (notes, search, backlinks, sections, read-*, tables, images,
-     glossaries, terms) exit 0 when requested results succeed despite unrelated
-     parse warnings; --json still includes "complete" and "diagnosticsCount".
-   - Pass --strict to treat any scoped partial diagnostic as exit 1.
-   - Exit codes: 0 ok, 1 error / check failure / --strict partial, 2 invalid arguments.
+   - Non-blocking warnings (e.g. unexpected directive options or recovered YAML colons)
+     report warningsCount in --json while preserving complete: true and exit 0.
+   - Partial errors (e.g. unrecoverable YAML or unknown roles) set complete: false
+     with errorsCount and diagnosticsCount; query commands still exit 0 unless --strict.
+   - Pass --strict to treat any warning or error as exit 1.
+   - Exit codes: 0 ok, 1 error / check failure / --strict issue, 2 invalid arguments.
 
 Run "markdown-chroma --plugin-tutorial" for authoring and using MyST plugins.
 `;

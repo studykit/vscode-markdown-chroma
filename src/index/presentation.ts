@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import type { IndexQuery, QueryResult, errorRecord } from './query';
-import type { Section } from './types';
-import type { ReadSelection, SelectionInfo } from './types';
+import { isPartialDiagnostic, type Section, type ReadSelection, type SelectionInfo } from './types';
 
 type ErrorRecord = ReturnType<typeof errorRecord>;
 export interface SectionOutline { title: string; id?: string; children?: SectionOutline[] }
@@ -9,13 +8,21 @@ export interface SectionOutline { title: string; id?: string; children?: Section
 /** Full Node/debug results retain snapshot diagnostics; retrieval status follows the requested scope. */
 export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   const all = result.diagnostics ?? [];
+  const split = (items: typeof all) => ({
+    partial: items.filter(isPartialDiagnostic),
+    warnings: items.filter(d => !isPartialDiagnostic(d)),
+  });
   if ('broken' in result && 'checkedFiles' in result) {
     const checkedSet = 'checkedFileNames' in result && Array.isArray(result.checkedFileNames) ? new Set(result.checkedFileNames as string[]) : undefined;
     const scoped = checkedSet ? all.filter(issue => !issue.file || checkedSet.has(issue.file)) : all;
-    return { complete: result.complete, diagnostics: scoped, issues: [] };
+    return { complete: result.complete, diagnostics: scoped, ...split(scoped), issues: [] };
   }
-  if ('summary' in result && 'entries' in result) return { complete: result.complete, diagnostics: result.entries, issues: [] };
-  if ('expansion' in result) return { complete: result.complete, diagnostics: all, issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
+  if ('summary' in result && 'entries' in result) {
+    return { complete: result.complete, diagnostics: result.entries, ...split(result.entries), issues: [] };
+  }
+  if ('expansion' in result) {
+    return { complete: result.complete, diagnostics: all, ...split(all), issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
+  }
   const globalTermSelection = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
     || (query?.command === 'read' && query.arguments.selections?.some(selection => selection.kind === 'term' && !selection.file));
   const sourceRead = !globalTermSelection && (query?.command === 'read' || query?.command.startsWith('read-'));
@@ -43,22 +50,24 @@ export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
     const ranges = files.get(issue.file);
     return !ranges || issue.code !== 'mystSyntax' || !issue.line || ranges.some(range => issue.line! >= range.startLine && issue.line! <= range.endLine);
   }) : relevant;
+  const { partial, warnings } = split(diagnostics);
   const itemError = 'items' in result && result.items.some(item => item.status !== 'ok');
-  const complete = result.complete || (!!all.length && !diagnostics.length && !itemError);
-  const affected = [...new Set(diagnostics.map(issue => issue.file).filter(Boolean))];
+  const budgetOmitted = 'charBudget' in result && 'results' in result && result.results.some(item => item.omitted);
+  const complete = !partial.length && !itemError && !budgetOmitted && (result.complete || !!all.length);
+  const affected = [...new Set(partial.map(issue => issue.file).filter(Boolean))];
   const action = query?.command === 'read-lines' ? 'read' : 'indexed';
-  const plugins = diagnostics.some(issue => issue.code === 'pluginContentNotIndexed' || issue.code === 'pluginDefinitionsUnavailable');
-  const other = diagnostics.some(issue => issue.code !== 'pluginContentNotIndexed' && issue.code !== 'pluginDefinitionsUnavailable');
-  const unavailable = diagnostics.some(issue => issue.code === 'pluginDefinitionsUnavailable');
+  const plugins = partial.some(issue => issue.code === 'pluginContentNotIndexed' || issue.code === 'pluginDefinitionsUnavailable');
+  const other = partial.some(issue => issue.code !== 'pluginContentNotIndexed' && issue.code !== 'pluginDefinitionsUnavailable');
+  const unavailable = partial.some(issue => issue.code === 'pluginDefinitionsUnavailable');
   const message = [
     ...(other ? [`Some content could not be fully ${action}${affected.length > 1 ? ` in ${affected.length} files` : ''}. Results may be partial.`] : []),
     ...(unavailable ? ['Some project plugin definitions could not be inspected.'] : []),
     ...(plugins ? ['Project plugins are not executed; generated content is not included in the index.'] : []),
   ].join(' ');
-  const issues: { file?: string; message: string }[] = !diagnostics.length ? [] : affected.length === 1
+  const issues: { file?: string; message: string }[] = !partial.length ? [] : affected.length === 1
     ? [{ file: affected[0]!, message }]
     : [{ message }];
-  return { complete, diagnostics, issues };
+  return { complete, diagnostics, partial, warnings, issues };
 }
 
 /** Retrieval responses expose choices and content, rather than index records. */
@@ -116,6 +125,16 @@ export function formatCliResult(result: QueryResult): string {
     return `Summary:\n${head}\nDetails:\n${body}`;
   }
   if ('notes' in result) return list(result.notes.map(note => `${display(note.title)} (${display(note.file)})`), 'No notes found.');
+  if ('results' in result && 'totalMatches' in result) {
+    if (!result.results.length) return 'No matches found.\n';
+    return result.results.map(entry => {
+      if (entry.content !== undefined) {
+        return `\n<!-- ${display(entry.file)} [${entry.headingPath.length ? entry.headingPath.map(display).join(' > ') : display(entry.title)}] -->\n${entry.content}`;
+      }
+      if (entry.omitted) return `- ${cliLocation(entry)}: omitted within read budget (${entry.requiredChars} chars)\n`;
+      return `- ${cliLocation(entry)}: ${entry.matches.map(m => `L${m.line} ${display(m.text)}`).join(' | ')}\n`;
+    }).join('');
+  }
   if ('sections' in result) return result.sections.map(section => `${'  '.repeat(Math.max(0, section.headingPath.length - 1))}${section.id === 'preamble' ? '[preamble]' : display(section.title)}\n`).join('');
   if ('content' in result) return result.content;
   if ('backlinks' in result) return list(result.backlinks.map(link => `${cliLocation(link)}: ${display(link.raw)} (${link.kind})`), 'No backlinks found.');
@@ -187,7 +206,22 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
     summary: result.summary,
     entries: result.entries.map(item => ({ ...(item.file ? { file: item.file } : {}), ...(item.line ? { line: item.line } : {}), code: item.code, severity: item.severity, message: item.message })),
   };
-  else if ('notes' in result) data = { notes: result.notes.map(note => ({ file: note.file, title: note.title })) };
+  else if ('notes' in result) data = {
+    ...('skippedFrontmatterCount' in result && result.skippedFrontmatterCount ? { skippedFrontmatterCount: result.skippedFrontmatterCount } : {}),
+    notes: result.notes.map(note => ({ file: note.file, title: note.title })),
+  };
+  else if ('results' in result && 'totalMatches' in result) data = {
+    totalMatches: result.totalMatches,
+    ...(result.truncated ? { truncated: true } : {}),
+    results: result.results.map(item => ({
+      file: item.file,
+      ...(item.headingPath.length ? { headingPath: item.headingPath } : { sectionId: item.sectionId }),
+      title: item.title,
+      matches: item.matches,
+      ...(item.omitted ? { omitted: true, reason: item.reason, requiredChars: item.requiredChars } : item.content !== undefined ? { content: item.content } : {}),
+    })),
+    ...('charBudget' in result && result.charBudget && result.results.some(item => item.omitted) ? { budget: result.charBudget } : {}),
+  };
   else if ('sections' in result) data = { file: result.file, sections: sectionOutline(result.sections) };
   else if ('expansion' in result) data = { file: result.file, line: result.line, directive: result.directive, content: result.content, sources: result.sources };
   else if ('content' in result) data = { file: result.file, content: result.content };
@@ -224,7 +258,8 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   const status = retrievalStatus(result, query);
   return {
     complete: status.complete,
-    ...(status.diagnostics.length && !('entries' in result) ? { diagnosticsCount: status.diagnostics.length } : {}),
+    ...(!('entries' in result) && status.partial.length ? { diagnosticsCount: status.diagnostics.length, errorsCount: status.partial.length } : {}),
+    ...(!('entries' in result) && status.warnings.length ? { warningsCount: status.warnings.length } : {}),
     ...data,
     ...(status.issues.length ? { issues: status.issues } : {}),
   };

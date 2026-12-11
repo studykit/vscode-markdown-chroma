@@ -37,24 +37,30 @@ const checkConfigSchema = z.strictObject({
   excludeOutgoing: z.array(globSchema).max(64).optional(),
   checks: z.array(z.enum(CHECK_KINDS)).min(1).max(4).optional(),
 });
+const frontmatterConfigSchema = z.strictObject({
+  lenient: z.boolean().optional(),
+});
 const configSchema = z.strictObject({
   version: z.literal(1),
   glossaries: z.array(ruleSchema).max(64).optional(),
   plugins: pluginConfigSchema.optional(),
   check: checkConfigSchema.optional(),
+  frontmatter: frontmatterConfigSchema.optional(),
 });
 type Rule = { matcher: Minimatch; definitionHeading: string };
 export type PluginIndexAction = z.infer<typeof pluginActionSchema>;
 export type DirectivePluginConfig = z.infer<typeof directivePluginEntrySchema>;
 export type PluginIndexConfig = { roles: Record<string, PluginIndexAction>; directives: Record<string, DirectivePluginConfig> };
 export type CheckIndexConfig = { ignoreAnchors: string[]; excludeOutgoing: string[]; checks?: CheckKind[] };
-export type FolderGlossaryConfig = { rules: Rule[]; plugins: PluginIndexConfig; check: CheckIndexConfig; error?: string };
+export type FrontmatterIndexConfig = { lenient?: boolean };
+export type FolderGlossaryConfig = { rules: Rule[]; plugins: PluginIndexConfig; check: CheckIndexConfig; frontmatter: FrontmatterIndexConfig; error?: string };
 export type FolderGlossaryMatch = { heading?: string; error?: string };
 const emptyPlugins = (): PluginIndexConfig => ({ roles: {}, directives: {} });
 const emptyCheck = (): CheckIndexConfig => ({ ignoreAnchors: [], excludeOutgoing: [] });
+const emptyFrontmatter = (): FrontmatterIndexConfig => ({});
 
 export function parseFolderGlossaryConfig(source: string | undefined): FolderGlossaryConfig {
-  if (source === undefined) return { rules: [], plugins: emptyPlugins(), check: emptyCheck() };
+  if (source === undefined) return { rules: [], plugins: emptyPlugins(), check: emptyCheck(), frontmatter: emptyFrontmatter() };
   try {
     const yaml = parseDocument(source, { uniqueKeys: true });
     if (yaml.errors.length) throw new Error(yaml.errors[0].message);
@@ -82,11 +88,14 @@ export function parseFolderGlossaryConfig(source: string | undefined): FolderGlo
         excludeOutgoing: [...(config.check?.excludeOutgoing ?? [])],
         ...(config.check?.checks ? { checks: [...config.check.checks] } : {}),
       },
+      frontmatter: {
+        ...(config.frontmatter?.lenient !== undefined ? { lenient: config.frontmatter.lenient } : {}),
+      },
     };
   } catch (error) {
     const reason = error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join('.')} ${issue.message}`).join(', ')
       : error instanceof Error ? error.message : String(error);
-    return { rules: [], plugins: emptyPlugins(), check: emptyCheck(), error: `${FOLDER_GLOSSARY_CONFIG} — ${reason}` };
+    return { rules: [], plugins: emptyPlugins(), check: emptyCheck(), frontmatter: emptyFrontmatter(), error: `${FOLDER_GLOSSARY_CONFIG} — ${reason}` };
   }
 }
 

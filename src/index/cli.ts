@@ -6,14 +6,36 @@ import { formatHelp, pluginTutorialText, tutorialText } from './cli-help';
 
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
-  index: ['rebuild'], check: ['include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks'], diagnostics: ['code'], notes: ['unresolved'], search: ['tag', 'where', 'has-property', 'exact-tag'],
+  index: ['rebuild'], check: ['include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks'], diagnostics: ['code'], notes: ['unresolved'],
+  'search-text': ['regex', 'case-sensitive', 'include-content', 'limit', 'max-chars'],
+  search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
   'read-lines': ['start', 'end', 'source-hash'],
   backlinks: ['term', 'anchor'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
   tables: ['section'], images: ['section'], glossaries: [], terms: ['glossary', 'name', 'reviewed'],
   'read-term': ['id', 'file', 'source-hash'], 'read-glossary': ['id', 'title', 'heading-path'], read: ['id', 'select', 'max-chars'],
 };
-const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins']);
+const commandAliases: Record<string, string> = {
+  expand_directive: 'expand-directive',
+  'index-documents': 'index', index_documents: 'index',
+  'list-notes': 'notes', list_notes: 'notes',
+  'search-notes': 'search', search_notes: 'search',
+  search_text: 'search-text',
+  'get-backlinks': 'backlinks', get_backlinks: 'backlinks',
+  'list-sections': 'sections', list_sections: 'sections',
+  read_section: 'read-section',
+  read_lines: 'read-lines',
+  read_frontmatter: 'read-frontmatter',
+  'list-tables': 'tables', list_tables: 'tables',
+  'list-images': 'images', list_images: 'images',
+  'list-glossaries': 'glossaries', list_glossaries: 'glossaries',
+  'list-terms': 'terms', list_terms: 'terms',
+  'read-terms': 'read-term', read_terms: 'read-term', read_term: 'read-term',
+  'read-glossaries': 'read-glossary', read_glossaries: 'read-glossary', read_glossary: 'read-glossary',
+  'read-items': 'read', read_items: 'read',
+};
+const resolveCommand = (name: string) => commandAliases[name] ?? name;
+const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins', 'regex', 'case-sensitive', 'include-content']);
 const repeated = new Set(['id', 'tag', 'has-property', 'include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks']);
 interface Arguments { command: string; positional: string[]; values: Map<string, string[]> }
 function parseArguments(argv: string[]): Arguments {
@@ -21,10 +43,14 @@ function parseArguments(argv: string[]): Arguments {
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') return { command: 'help', positional: [], values: new Map() };
   if (argv[0] === '--tutorial' || argv[0] === 'tutorial') return { command: 'tutorial', positional: [], values: new Map() };
   if (argv[0] === '--plugin-tutorial' || argv[0] === 'plugin-tutorial') return { command: 'plugin-tutorial', positional: [], values: new Map() };
-  if (argv[0] === 'help') return { command: 'help', positional: argv[1] && commands[argv[1]] ? [argv[1]] : [], values: new Map() };
+  if (argv[0] === 'help') {
+    const target = argv[1] ? resolveCommand(argv[1]) : undefined;
+    return { command: 'help', positional: target && commands[target] ? [target] : [], values: new Map() };
+  }
+  const command = resolveCommand(argv[0]);
   if (options.includes('--help') || options.includes('-h'))
-    return { command: 'help', positional: commands[argv[0]] ? [argv[0]] : [], values: new Map() };
-  const command = argv[0]; if (!commands[command]) throw new IndexError('invalidArguments', `Unknown command: ${command}. Use --help.`);
+    return { command: 'help', positional: commands[command] ? [command] : [], values: new Map() };
+  if (!commands[command]) throw new IndexError('invalidArguments', `Unknown command: ${argv[0]}. Use --help.`);
   const allowed = new Set(['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', ...commands[command]]);
   const values = new Map<string, string[]>(); const positional: string[] = [];
   for (let i = 1; i < argv.length; i++) {
@@ -46,7 +72,11 @@ function parseArguments(argv: string[]): Arguments {
   const has = (name: string) => values.has(name);
   const oneFile = ['sections', 'read-section', 'read-frontmatter', 'read-lines', 'expand-directive'].includes(command);
   const optionalFile = ['backlinks', 'diagnostics', 'tables', 'images', 'glossaries', 'terms', 'read-glossary'].includes(command);
-  if ((oneFile && positional.length !== 1) || (optionalFile && positional.length > 1) || (!oneFile && !optionalFile && command !== 'read-term' && positional.length)) throw new IndexError('invalidArguments', `Invalid positional arguments for ${command}. Use --help.`);
+  if (command === 'search-text') {
+    if (positional.length < 1 || positional.length > 2) throw new IndexError('invalidArguments', 'search-text requires <pattern> and optional [file]. Use --help.');
+  } else if ((oneFile && positional.length !== 1) || (optionalFile && positional.length > 1) || (!oneFile && !optionalFile && command !== 'read-term' && positional.length)) {
+    throw new IndexError('invalidArguments', `Invalid positional arguments for ${command}. Use --help.`);
+  }
   if (command === 'backlinks') {
     if (!positional.length && !has('term')) throw new IndexError('invalidArguments', 'backlinks requires a <file> or --term <id-or-name>.');
     if (has('anchor') && !positional.length) throw new IndexError('invalidArguments', '--anchor requires a <file>.');
@@ -81,7 +111,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       if (!where || Array.isArray(where) || typeof where !== 'object' || Object.values(where).some(v => v !== null && !['string', 'number', 'boolean'].includes(typeof v))) throw new IndexError('invalidArguments', '--where values must be strings, numbers, booleans or null.');
     }
     const queryArguments: Record<string, unknown> = {};
-    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors' };
+    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent' };
     for (const [name, list] of values) {
       if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', 'where', 'no-children', 'allow-project-plugins'].includes(name)) continue;
       const key = name === 'id' ? (command === 'read-section' ? 'id' : 'ids') : mapping[name] ?? name;
@@ -93,7 +123,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       } else if (name === 'heading-path' || name === 'select') {
         try { queryArguments[key] = JSON.parse(list[0]); }
         catch { throw new IndexError('invalidArguments', `--${name} must be a JSON array.`); }
-      } else if (['line', 'start', 'end', 'max-chars', 'max-depth'].includes(name)) {
+      } else if (['line', 'start', 'end', 'max-chars', 'max-depth', 'limit'].includes(name)) {
         if (!/^\d+$/.test(list[0])) throw new IndexError('invalidArguments', `--${name} requires an integer.`);
         queryArguments[key] = Number(list[0]);
       } else if (name === 'reviewed') {
@@ -103,7 +133,13 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     }
     if (has('where')) queryArguments.where = where;
     if (has('no-children')) queryArguments.includeChildren = false;
-    if (positional.length) queryArguments[command === 'read-term' ? 'names' : 'file'] = command === 'read-term' ? positional : positional[0];
+    if (positional.length) {
+      if (command === 'read-term') queryArguments.names = positional;
+      else if (command === 'search-text') {
+        queryArguments.pattern = positional[0];
+        if (positional[1]) queryArguments.file = positional[1];
+      } else queryArguments.file = positional[0];
+    }
     const service = new IndexService(get('root'), get('cache-dir'), { allowProjectPlugins: has('allow-project-plugins'), noCache: has('no-cache') });
     const query = { command: command as QueryCommand, arguments: queryArguments } as IndexQuery;
     const result = await service.execute(query), status = retrievalStatus(result, query);
@@ -112,23 +148,28 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     if (has('debug')) io.stdout(JSON.stringify(result, null, 2) + '\n');
     else if (has('json')) io.stdout(JSON.stringify(presentResult(result, query)) + '\n');
     else {
+      if ('skippedFrontmatterCount' in result && typeof result.skippedFrontmatterCount === 'number' && result.skippedFrontmatterCount > 0)
+        io.stderr(`${result.skippedFrontmatterCount} ${result.skippedFrontmatterCount === 1 ? 'file was' : 'files were'} skipped due to invalidFrontmatter.\n`);
       if ('items' in result) for (const item of result.items) if (item.status === 'error') io.stderr(formatCliError(item.error));
       if ('items' in result) for (const item of result.items) if (item.status === 'ok' && 'reviewed' in item && item.reviewed === false)
         io.stderr(`${item.file}: Term definition is unreviewed.\n`);
-      if ('budget' in result) for (const item of result.items) if (item.status === 'omitted')
+      if ('budget' in result && 'items' in result) for (const item of result.items) if (item.status === 'omitted')
         io.stderr(`${item.file}: ${'title' in item ? item.title : item.name}: Omitted within the read budget; needs ${item.requiredChars} characters. Request it separately or increase --max-chars.\n`);
+      if ('charBudget' in result && 'results' in result) for (const entry of result.results) if (entry.omitted)
+        io.stderr(`${entry.file}: ${entry.title}: Omitted within the read budget; needs ${entry.requiredChars} characters. Request it separately or increase --max-chars.\n`);
       io.stdout(formatCliResult(result));
     }
-    const queryCommands = new Set(['notes', 'search', 'backlinks', 'sections', 'read-section', 'read-lines', 'read-frontmatter', 'tables', 'images', 'glossaries', 'terms', 'read-term', 'read-glossary', 'read']);
+    const queryCommands = new Set(['notes', 'search', 'search-text', 'backlinks', 'sections', 'read-section', 'read-lines', 'read-frontmatter', 'tables', 'images', 'glossaries', 'terms', 'read-term', 'read-glossary', 'read']);
     const hasItemFailure = 'items' in result && result.items.some(item => item.status !== 'ok');
+    const strictFail = !status.complete || status.diagnostics.length > 0;
     if (has('debug')) return result.complete ? 0 : 1;
     if (command === 'check') {
       return has('strict')
-        ? (status.complete ? 0 : 1)
+        ? (strictFail ? 1 : 0)
         : ('brokenCount' in result && result.brokenCount === 0 && !('hasBlockingDiagnostics' in result && result.hasBlockingDiagnostics) ? 0 : 1);
     }
-    if (queryCommands.has(command)) return hasItemFailure ? 1 : has('strict') ? (status.complete ? 0 : 1) : 0;
-    return status.complete ? 0 : 1;
+    if (queryCommands.has(command)) return hasItemFailure ? 1 : has('strict') ? (strictFail ? 1 : 0) : 0;
+    return (has('strict') ? strictFail : !status.complete) ? 1 : 0;
   } catch (error) {
     const detailed = errorRecord(error);
     const debug = argv.includes('--debug') || argv.includes('--debug=true');

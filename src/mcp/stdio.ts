@@ -1,7 +1,7 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import type { IndexService } from '../index/query';
-import { createMarkdownMcpServer } from './server';
+import { createMarkdownMcpServer, type McpServerOptions } from './server';
 
-export function startStdio(service: IndexService, report: (error: unknown) => void) {
-  return serveStdio(() => createMarkdownMcpServer(service), { onerror: report });
+export function startStdio(service: IndexService, report: (error: unknown) => void, options: McpServerOptions = {}) {
+  return serveStdio(() => createMarkdownMcpServer(service, options), { onerror: report });
 }

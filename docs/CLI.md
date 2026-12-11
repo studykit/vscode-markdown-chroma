@@ -38,12 +38,15 @@ markdown-chroma notes --root ./notes
 markdown-chroma search --root ./notes --tag project
 markdown-chroma search --root ./notes --where '{"status":"draft"}'
 markdown-chroma search --root ./notes --tag project --has-property author
+markdown-chroma search-text "before delegating" --include-content --root ./notes
 markdown-chroma backlinks guide.md --root ./notes
 markdown-chroma backlinks guide.md#setup --root ./notes
 markdown-chroma backlinks --term AST --root ./notes
 ```
 
-Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property. `backlinks` accepts `<file#anchor>`, `--anchor`, or `--term <id-or-name>` (when `<file>` is omitted with `--term`, the defining file is looked up automatically).
+Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property. Unquoted top-level colons in scalar YAML values (such as `description: Foo: bar`) are recovered by default with a non-blocking warning; files with unrecoverable YAML errors are omitted from property matching and reported via `skippedFrontmatterCount` in `search --json` (and on stderr in text mode). `backlinks` accepts `<file#anchor>`, `--anchor`, or `--term <id-or-name>` (when `<file>` is omitted with `--term`, the defining file is looked up automatically).
+
+For source keyword search paired with section paths and bodies in one call, run `markdown-chroma search-text <pattern> [file]` (use `--regex`, `--case-sensitive`, `--include-content`, `--limit`, `--max-chars`). Passing `[file]` and single-file queries (`sections`, `read-section`, `read-frontmatter`, `tables <file>`, `images <file>`, `search-text <file>`) use a fast path without loading the whole workspace index. MCP-style command aliases (`list-notes`, `read-terms`, `get-backlinks`, `search_text`, etc.) are also accepted.
 
 ## Combine shell search with Chroma reads
 
@@ -305,9 +308,11 @@ check:
     - "^fb-"
   excludeOutgoing:
     - "docs/archive/**"
+frontmatter:
+  lenient: true
 ```
 
-Run `markdown-chroma check --root . --no-cache --checks file,anchor --json` in CI or tests to validate selected check kinds (`file`, `anchor`, `term`, `citation`; all four by default) without writing cache files. Numeric tokens such as `@2.6` are not treated as citations, and files with YAML frontmatter errors still have their headings, anchors, outgoing links, and `{term}` references indexed. Add `--strict` to exit `1` when checked files or queries encounter parse warnings/partial diagnostics. Use `markdown-chroma backlinks <file#anchor> --json` or `markdown-chroma backlinks --term <id-or-name> --json` to query incoming references to a specific heading, label, or term.
+Run `markdown-chroma check --root . --no-cache --checks file,anchor --json` in CI or tests to validate selected check kinds (`file`, `anchor`, `term`, `citation`; all four by default) without writing cache files. Numeric tokens such as `@2.6` are not treated as citations, and files with YAML frontmatter errors still have their headings, anchors, outgoing links, and `{term}` references indexed. Add `--strict` to exit `1` when checked files or queries encounter parse warnings/partial diagnostics. Use `markdown-chroma backlinks <file#anchor> --json` or `markdown-chroma backlinks --term <id-or-name> --json` to query incoming references to a specific heading, label, or term. Set `frontmatter.lenient: false` to disable automatic quoting recovery for unquoted YAML colons.
 
 Ignored plugin names suppress `pluginContentNotIndexed` and unknown role/directive diagnostics, and `allowOptions` / `allowUnknownOptions` suppress `unexpected option` warnings while preserving option values under `meta` so index, list, and backlink commands complete cleanly (`complete: true`). Unlisted names and typos still produce `mystSyntax` errors.
 
@@ -337,11 +342,11 @@ The project's `.gitignore` is not used. Git-ignored local notes may still be wor
 
 ## Cache and limits
 
-- The cache lives in the user cache directory under `markdown-chroma`, separately for each root. Use `--cache-dir` to choose another location. `index --rebuild` reparses everything.
+- The cache lives in `MARKDOWN_CHROMA_CACHE_DIR` (if set) or the OS user cache directory under `markdown-chroma`, separately for each root, so normal runs keep the repository clean without needing `--no-cache`. Use `--cache-dir` to choose another location. `index --rebuild` reparses everything.
 - `.md` and `.markdown` documents are indexed. Symlinks, the root's cache directory, and paths matched by [`.chromaignore`](#exclude-files-with-chromaignore) are excluded.
 - MyST configuration and document frontmatter apply to parsing. Source, configuration, local plugin, and bibliography files each have a 2 MiB limit. Plugin edits invalidate affected cached records.
 - Default responses and `--json` contain information for finding and reading content. Internal index records are available through `--debug` and the public Node API.
-- Query commands (`notes`, `search`, `backlinks`, `sections`, `read-section`, `read-lines`, `read-frontmatter`, `tables`, `images`, `glossaries`, `terms`, `read-term`, `read-glossary`, `read`) exit with code `0` when requested results succeed despite unrelated warnings or partial diagnostics (JSON results still report `complete: false` and `diagnosticsCount`, and warnings go to stderr); pass `--strict` to exit `1` on partial results. Per-item failures, `check` failures, and `index`/`diagnostics`/`expand-directive` partial states exit with code `1`. Invalid arguments exit with code `2`. Ambiguous choices provide candidates for the next read.
+- Non-blocking warnings (such as unexpected directive options or recovered YAML colons) report `warningsCount` in `--json` while preserving `complete: true`. Query commands (`notes`, `search`, `search-text`, `backlinks`, `sections`, `read-section`, `read-lines`, `read-frontmatter`, `tables`, `images`, `glossaries`, `terms`, `read-term`, `read-glossary`, `read`) exit with code `0` when requested results succeed despite unrelated warnings or partial errors (JSON results report `complete: false`, `errorsCount`, and `diagnosticsCount` for partial errors); pass `--strict` to exit `1` on any warning or error. Per-item failures, `check` failures, and `index`/`diagnostics`/`expand-directive` partial states exit with code `1`. Invalid arguments exit with code `2`. Ambiguous choices provide candidates for the next read.
 - Obsidian `%%…%%` comments are hidden from the structural index and expansion selection; source reads preserve them verbatim. Block IDs resolve within the target file, with duplicate IDs reported as ambiguous. External table data is neither executed nor downloaded.
 
 The [index specification](CLI-INDEX-SPEC.md) describes all commands, selection rules, records, and diagnostics. The [MCP guide](MCP.md) covers the same features for MCP clients and the public Node API.

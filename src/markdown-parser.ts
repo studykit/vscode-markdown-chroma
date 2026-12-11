@@ -69,7 +69,45 @@ export function createMarkdownTokenizer(options: MarkdownParseOptions = {}): Mar
   }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
   const validateLink = md.validateLink;
   md.validateLink = url => /^file:/i.test(url) || validateLink(url);
+  // Reject math_inline spans whose closing delimiter falls inside an inline code span (e.g. **${A}** ... `${B}`).
+  const mathRule = (md.inline.ruler as unknown as { __rules__?: { name: string; fn: (state: any, silent: boolean) => boolean }[] })
+    .__rules__?.find(rule => rule.name === 'math_inline')?.fn;
+  if (mathRule) {
+    md.inline.ruler.at('math_inline', (state: any, silent: boolean) => {
+      const startPos = state.pos;
+      const tokensLen = state.tokens.length;
+      if (!mathRule(state, silent)) return false;
+      const delimLen = state.src[startPos + 1] === '$' && state.src[state.pos - 2] === '$' ? 2 : 1;
+      const inner = state.src.slice(startPos + delimLen, state.pos - delimLen);
+      if (endsInsideCodeSpan(inner)) {
+        state.pos = startPos;
+        state.tokens.length = tokensLen;
+        return false;
+      }
+      return true;
+    });
+  }
   return md;
+}
+
+function endsInsideCodeSpan(text: string): boolean {
+  let openRun = 0;
+  for (let i = 0; i < text.length;) {
+    if (openRun === 0 && text[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (text[i] !== '`') {
+      i++;
+      continue;
+    }
+    let run = 0;
+    while (i + run < text.length && text[i + run] === '`') run++;
+    if (openRun === 0) openRun = run;
+    else if (openRun === run) openRun = 0;
+    i += run;
+  }
+  return openRun !== 0;
 }
 
 export function tokenizeMarkdown(source: string, options: MarkdownParseOptions = {}) {

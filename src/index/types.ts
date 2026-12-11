@@ -1,7 +1,13 @@
 /** Persisted records contain structure and references, never the document body. */
 export const SCHEMA_VERSION = 1;
-export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@9';
+export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@10';
 export interface Diagnostic { code: string; message: string; file?: string; line?: number; severity: 'warning' | 'error' }
+export function isPartialDiagnostic(diagnostic: Diagnostic): boolean {
+  if (diagnostic.severity === 'error') return true;
+  if (diagnostic.code === 'pluginContentNotIndexed' || diagnostic.code === 'pluginDefinitionsUnavailable') return true;
+  if (diagnostic.code === 'mystSyntax' && /^unknown (?:directive|role):/.test(diagnostic.message)) return true;
+  return false;
+}
 export interface Range { startLine: number; endLine: number }
 export interface Section extends Range {
   id: string; title: string; level: number; headingPath: string[]; labels: string[]; ownEndLine: number;
@@ -49,6 +55,7 @@ export interface DocumentIndex {
 }
 export interface ProjectIndex {
   schemaVersion: number; parserVersion: string; root: string; generation: number;
+  assetHash?: string;
   documents: DocumentIndex[]; diagnostics: Diagnostic[];
 }
 export class IndexError extends Error {

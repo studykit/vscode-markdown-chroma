@@ -28,9 +28,11 @@ export async function startIndexWatch(service: IndexService, options: IndexWatch
   let rules = loadPathRules(service.root);
   const ignoreFile = path.join(service.root, IGNORE_FILE);
   const excluded = (absolute: string, directory = false) => isExcludedIndexPath(service.root, absolute, cacheDirectory, rules, directory);
+  service.setWatchActive(true);
   const schedule = () => {
     if (stopped) return;
     dirty = true;
+    service.markWatchDirty();
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { timer = undefined; void refresh(); }, debounceMs);
   };
@@ -40,6 +42,7 @@ export async function startIndexWatch(service: IndexService, options: IndexWatch
     try { cacheDirectory = fs.realpathSync(path.dirname(service.cacheFile)); } catch { /* Created by the first refresh. */ }
     rules = loadPathRules(service.root);
     const directories = new Map<string, string>();
+    let healthy = true;
     const visit = (directory: string) => {
       try {
         const stat = fs.statSync(directory, { bigint: true });
@@ -49,7 +52,9 @@ export async function startIndexWatch(service: IndexService, options: IndexWatch
           const absolute = path.join(directory, entry.name);
           if (entry.isDirectory() && !entry.isSymbolicLink() && !excluded(absolute, true)) visit(absolute);
         }
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') report(error); }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { healthy = false; report(error); }
+      }
     };
     visit(service.root);
     for (const [directory, watched] of watches) {
@@ -67,11 +72,13 @@ export async function startIndexWatch(service: IndexService, options: IndexWatch
         handle.on('error', error => {
           handle.close();
           if (watches.get(directory)?.handle === handle) watches.delete(directory);
+          service.setWatchHealthy(false);
           report(error); schedule();
         });
         watches.set(directory, { identity, handle });
-      } catch (error) { report(error); }
+      } catch (error) { healthy = false; report(error); }
     }
+    service.setWatchHealthy(healthy && [...directories.keys()].every(directory => watches.has(directory)));
   };
   const refresh = (): Promise<void> => {
     if (stopped || pending) return pending ?? Promise.resolve();
@@ -89,12 +96,17 @@ export async function startIndexWatch(service: IndexService, options: IndexWatch
     })().finally(() => { pending = undefined; if (dirty && !stopped) schedule(); });
     return pending;
   };
-  await refresh();
+  try {
+    await refresh();
+  } catch (error) {
+    service.setWatchActive(false);
+    throw error;
+  }
   // Full hash scans cover missed OS events, unsupported watchers and replaced roots.
   const poll = setInterval(() => { dirty = true; void refresh(); }, pollIntervalMs);
   return { close: async () => {
     if (!stopped) {
-      stopped = true; abort.abort(); clearInterval(poll);
+      stopped = true; service.setWatchActive(false); abort.abort(); clearInterval(poll);
       if (timer) clearTimeout(timer);
       for (const watched of watches.values()) watched.handle.close();
       watches.clear();

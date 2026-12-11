@@ -185,3 +185,27 @@ for (const mode of ['text', 'json', 'debug']) test(`CLI watch ${mode} output upd
     assert.doesNotMatch(stderr, /invalidRoot|invalidArguments|cacheLocked/);
   } finally { if (child.exitCode === null) child.kill('SIGKILL'); await f.cleanup(); }
 });
+
+test('watch serves unchanged queries from memory without re-running refresh and detects immediate edits', { timeout: 10000 }, async () => {
+  const f = await fixture();
+  const internal = (f.service as any).index;
+  let refreshCalls = 0;
+  const origRefresh = internal.refresh.bind(internal);
+  internal.refresh = async (...args: any[]) => { refreshCalls++; return origRefresh(...args); };
+  const handle = await startIndexWatch(f.service, { debounceMs: 500, pollIntervalMs: 30000, onError: error => f.errors.push(error) });
+  try {
+    const afterStart = refreshCalls;
+    assert.equal(afterStart, 1);
+    const notes1 = await f.service.execute({ command: 'notes', arguments: {} }) as any;
+    const notes2 = await f.service.execute({ command: 'notes', arguments: {} }) as any;
+    assert.equal(notes1.notes.length, 2);
+    assert.equal(notes2.notes.length, 2);
+    assert.equal(refreshCalls, afterStart, 'clean watch queries must not re-run refresh');
+    // Immediate disk creation is still detected synchronously before FSEvents fires.
+    await fs.writeFile(path.join(f.root, 'c.md'), '# Three\n');
+    const notes3 = await f.service.execute({ command: 'notes', arguments: {} }) as any;
+    assert.equal(notes3.notes.length, 3);
+    assert.equal(refreshCalls, afterStart + 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await handle.close(); await f.cleanup(); }
+});

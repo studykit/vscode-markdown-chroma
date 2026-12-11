@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createMcpHandler, validateHostHeader, validateOriginHeader } from '@modelcontextprotocol/server';
 import type { IndexService } from '../index/query';
-import { createMarkdownMcpServer } from './server';
+import { createMarkdownMcpServer, type McpResponseFormat } from './server';
 
 export interface HttpOptions {
   host: string;
@@ -12,11 +12,12 @@ export interface HttpOptions {
   allowedHosts: string[];
   allowedOrigins: string[];
   token?: string;
+  responseFormat?: McpResponseFormat;
 }
 
 /** Adapt Node streams to the SDK's public, stateless web-standard HTTP handler. */
 export async function startHttp(service: IndexService, options: HttpOptions, report: (error: unknown) => void) {
-  const handler = createMcpHandler(() => createMarkdownMcpServer(service), {
+  const handler = createMcpHandler(() => createMarkdownMcpServer(service, { responseFormat: options.responseFormat }), {
     maxRequestBodySize: 2 * 1024 * 1024, onerror: report,
   });
   const digest = (value: string) => createHash('sha256').update(value).digest();

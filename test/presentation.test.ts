@@ -123,7 +123,10 @@ test('retrieval diagnostics are summarized and scoped while Node and debug retai
   const healthy = await cli('sections', 'healthy.md', '--json');
   assert.equal(healthy.code, 0); assert.deepEqual(healthy.json(), { complete: true, file: 'healthy.md', sections: [{ title: 'Healthy' }] });
   assert.equal(healthy.stderr, '');
-  const detailed = await cli('sections', 'healthy.md', '--debug');
+  const singleDebug = await cli('sections', 'healthy.md', '--debug');
+  assert.equal(singleDebug.code, 0); assert.equal(singleDebug.json().complete, true);
+  assert.equal((singleDebug.json().diagnostics ?? []).length, 0);
+  const detailed = await cli('notes', '--debug');
   assert.equal(detailed.code, 1); assert.equal(detailed.json().complete, false);
   assert.ok(detailed.json().diagnostics.some((issue: any) => issue.file === 'broken.md'));
   assert.match(detailed.stderr, /unknown role/);
@@ -146,8 +149,15 @@ test('retrieval diagnostics are summarized and scoped while Node and debug retai
   const batch = await cli('read', '--id', 'mixed.md#term-ast', '--id', 'missing', '--json');
   assert.equal(batch.code, 1); assert.equal(batch.json().complete, false);
   assert.equal(batch.json().items[0].content, 'AST\n: Tree.\n'); assert.equal(batch.json().items[1].error.code, 'itemNotFound');
-  const query = { command: 'sections' as const, arguments: { file: 'healthy.md' } };
-  const raw = await new IndexService(root).execute(query);
+  const globalQuery = { command: 'backlinks' as const, arguments: { file: 'healthy.md' } };
+  const raw = await new IndexService(root).execute(globalQuery);
   assert.equal(raw.complete, false); assert.ok(raw.diagnostics!.length > 1);
-  assert.deepEqual(presentResult(raw, query), healthy.json());
+  assert.deepEqual(presentResult(raw, globalQuery), {
+    complete: false,
+    diagnosticsCount: 2,
+    errorsCount: 2,
+    file: 'healthy.md',
+    backlinks: [],
+    issues: [{ message: 'Some content could not be fully indexed in 2 files. Results may be partial.' }],
+  });
 });

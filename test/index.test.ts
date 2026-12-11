@@ -615,7 +615,7 @@ test('check supports --checks and chroma.index.yml check.checks while ignoring n
   const f = await fixture({
     'chroma.index.yml': 'version: 1\ncheck:\n  checks:\n    - file\n    - anchor\n',
     'docs/a.md': '# A\nSee @2.6 and @2026-01 and @missing-cite and {term}`MissingTerm` and [Good](b.md#sec).\n',
-    'docs/b.md': '---\ndescription: unquoted: colon value\n---\n# B\n\n## Sec\nSee [A](a.md) and {term}`Worker`.\n',
+    'docs/b.md': '---\ndup: 1\ndup: 2\n---\n# B\n\n## Sec\nSee [A](a.md) and {term}`Worker`.\n',
     'docs/terms.md': ':::{term-def} Worker; Worker session\nDefinition.\n:::\n',
   }); t.after(f.cleanup);
 
@@ -656,4 +656,108 @@ test('check supports --checks and chroma.index.yml check.checks while ignoring n
 
   // Invalid --checks rejects with exit 2
   assert.equal((await f.cli('check', '--checks', 'bogus')).code, 2);
+});
+
+test('inline code spans with ${VAR} do not trigger math/role misparsing', () => {
+  const line = '`${NAME}` inside HTTP/stdio fields (**${API_HOST}: URL**) `${NAME}` fields aren\'t auto-masked; `${cwd}`/`${node}` resolve natively;';
+  const parsed = parseIndex('presentation.md', line);
+  assert.deepEqual(parsed.diagnostics, []);
+});
+
+test('lenient frontmatter recovers unquoted colons with warningsCount while reporting unrecoverable skippedFrontmatterCount', async t => {
+  const f = await fixture({
+    'recovered.md': '---\ntitle: Recovered note\ndescription: Subagent: handoff context\n---\n# Recovered note\n',
+    'broken.md': '---\ntitle: Broken\nfoo: 1\nfoo: 2\n---\n# Broken\n',
+  }); t.after(f.cleanup);
+
+  // Recovered document keeps complete: true with warningsCount, while broken.md keeps index complete: false
+  const recoveredSections = await f.cli('sections', 'recovered.md', '--json');
+  assert.equal(recoveredSections.code, 0);
+  assert.equal(recoveredSections.json().complete, true);
+  assert.equal(recoveredSections.json().warningsCount, 1);
+
+  const indexRes = await f.cli('index', '--json');
+  assert.equal(indexRes.code, 1);
+  assert.equal(indexRes.json().complete, false);
+  assert.equal(indexRes.json().errorsCount, 1);
+  assert.equal(indexRes.json().warningsCount, 1);
+
+  const searchRes = await f.cli('search', '--has-property', 'description', '--json');
+  assert.equal(searchRes.code, 0);
+  assert.equal(searchRes.json().complete, false);
+  assert.equal(searchRes.json().skippedFrontmatterCount, 1);
+  assert.deepEqual(searchRes.json().notes.map((n: any) => n.file), ['recovered.md']);
+
+  const strict = await f.cli('sections', 'recovered.md', '--strict', '--json');
+  assert.equal(strict.code, 1);
+
+  // Disabling lenient frontmatter restores strict YAML error on recovered.md
+  await f.write('chroma.index.yml', 'version: 1\nfrontmatter:\n  lenient: false\n');
+  const strictSearch = await f.cli('search', '--has-property', 'description', '--json');
+  assert.equal(strictSearch.json().skippedFrontmatterCount, 2);
+  assert.equal(strictSearch.json().notes.length, 0);
+});
+
+test('single-file fast path bypasses index lock for sections, read-section, read-frontmatter, tables, images, and search-text', async t => {
+  const f = await fixture({
+    'guide.md': '---\ntitle: Guide\n---\n# Guide\nBody text with needle.\n\n![Pic](pic.png)\n\n| A | B |\n| - | - |\n| 1 | 2 |\n',
+    'pic.png': 'png',
+  }); t.after(f.cleanup);
+  const lock = path.join(path.dirname(f.index.cacheFile), 'lock');
+  await fs.mkdir(lock, { recursive: true });
+  await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, owner: 'test-lock' }));
+  try {
+    assert.equal((await f.cli('sections', 'guide.md', '--json')).code, 0);
+    assert.equal((await f.cli('read-section', 'guide.md', '--line', '5', '--json')).code, 0);
+    assert.equal((await f.cli('read-frontmatter', 'guide.md', '--json')).code, 0);
+    assert.equal((await f.cli('tables', 'guide.md', '--json')).code, 0);
+    const imgRes = await f.cli('images', 'guide.md', '--json');
+    assert.equal(imgRes.code, 0);
+    assert.equal(imgRes.json().images[0].missing, undefined);
+    const stRes = await f.cli('search-text', 'needle', 'guide.md', '--include-content', '--json');
+    assert.equal(stRes.code, 0);
+    assert.equal(stRes.json().totalMatches, 1);
+    assert.match(stRes.json().results[0].content, /needle/);
+  } finally {
+    await fs.rm(lock, { recursive: true });
+  }
+});
+
+test('search-text, MARKDOWN_CHROMA_CACHE_DIR, and CLI MCP aliases work end-to-end', async t => {
+  const f = await fixture({
+    'a.md': '# Top\nFirst needle line.\n## Sub\nSecond NEEDLE line.\n',
+    'b.md': ':::{term-def} Starter\nDefinition body.\n:::\n',
+  }); t.after(f.cleanup);
+
+  const regexRes = await f.cli('search-text', 'Second.*line', '--regex', '--include-content', '--json');
+  assert.equal(regexRes.code, 0);
+  assert.equal(regexRes.json().totalMatches, 1);
+  assert.deepEqual(regexRes.json().results[0].headingPath, ['Top', 'Sub']);
+  assert.match(regexRes.json().results[0].content, /Second NEEDLE line/);
+
+  // Budget omission keeps earlier match content and reports omitted entry
+  const budgetRes = await f.cli('search-text', 'needle', '--include-content', '--max-chars', '35', '--json');
+  assert.equal(budgetRes.code, 0);
+  assert.equal(budgetRes.json().complete, false);
+  assert.ok(budgetRes.json().results.some((r: any) => r.omitted === true));
+
+  // CLI <-> MCP aliases
+  assert.equal((await f.cli('list-notes', '--json')).json().notes.length, 2);
+  assert.equal((await f.cli('list_sections', 'a.md', '--json')).json().sections[0].title, 'Top');
+  assert.equal((await f.cli('read-terms', 'Starter', '--json')).json().items[0].name, 'Starter');
+  assert.equal((await f.cli('search_text', 'Starter', '--json')).json().totalMatches, 1);
+
+  // MARKDOWN_CHROMA_CACHE_DIR override
+  const envCache = path.join(f.root, '.env-cache-outside-check');
+  const prev = process.env.MARKDOWN_CHROMA_CACHE_DIR;
+  process.env.MARKDOWN_CHROMA_CACHE_DIR = envCache;
+  try {
+    const { stdout } = await execute(process.execPath, [path.resolve('dist/cli.cjs'), 'index', '--root', f.root, '--debug'], {
+      env: { ...process.env, MARKDOWN_CHROMA_CACHE_DIR: envCache },
+    });
+    assert.ok((await fs.realpath(JSON.parse(stdout).cacheFile)).startsWith(await fs.realpath(envCache)));
+  } finally {
+    if (prev === undefined) delete process.env.MARKDOWN_CHROMA_CACHE_DIR;
+    else process.env.MARKDOWN_CHROMA_CACHE_DIR = prev;
+  }
 });

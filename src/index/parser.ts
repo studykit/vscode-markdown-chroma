@@ -54,8 +54,8 @@ function linkLiteral(value: string): string {
   return value.slice(0, end);
 }
 
-export function parseIndex(file: string, source: string, settings: Record<string, any> = {}, plugins?: PluginNames, glossary: FolderGlossaryMatch = {}, pluginConfig?: PluginIndexConfig): DocumentIndex {
-  const frontmatter = parseFrontmatter(source);
+export function parseIndex(file: string, source: string, settings: Record<string, any> = {}, plugins?: PluginNames, glossary: FolderGlossaryMatch = {}, pluginConfig?: PluginIndexConfig, frontmatterLenient = true): DocumentIndex {
+  const frontmatter = parseFrontmatter(source, { lenient: frontmatterLenient });
   const lines = source.split('\n');
   const lastLine = lines.length - (source.endsWith('\n') ? 1 : 0);
   const body = lines.map((line, i) => i < (frontmatter?.endLine ?? 0) ? '' : line.replace(/\r$/, '')).join('\n');
@@ -64,6 +64,7 @@ export function parseIndex(file: string, source: string, settings: Record<string
     aliases: (Array.isArray(properties.aliases) ? properties.aliases : typeof properties.aliases === 'string' ? [properties.aliases] : []).filter((v): v is string => typeof v === 'string'),
     tags: [], sections: [], tables: [], images: [], glossaries: [], terms: [], targets: [], outgoing: [], diagnostics: [], bibliographyKeys: [] };
   if (frontmatter?.error) document.diagnostics.push({ code: 'invalidFrontmatter', message: frontmatter.error, file, line: 1, severity: 'error' });
+  else if (frontmatter?.warning) document.diagnostics.push({ code: 'invalidFrontmatter', message: `Recovered YAML frontmatter (${frontmatter.warning})`, file, line: 1, severity: 'warning' });
   const vfile = new VFile({ path: file });
   const configured = configuredTermDirectives(termDirectiveDeclarations(settings.settings), [], pluginConfig?.directives);
   const configuredNames = new Set(configured.map(spec => spec.name));

@@ -1,6 +1,6 @@
 # Markdown Chroma MCP server
 
-Give an MCP client access to a folder of saved Markdown/MyST files. The server provides the same retrieval and selective expansion features as the [CLI](CLI.md), through **16 tools**, with stdio or Streamable HTTP connections.
+Give an MCP client access to a folder of saved Markdown/MyST files. The server provides the same retrieval and selective expansion features as the [CLI](CLI.md), through **17 tools**, with stdio or Streamable HTTP connections.
 
 [Back to the overview](../README.md) · [CLI guide](CLI.md) · [Detailed index specification](CLI-INDEX-SPEC.md)
 
@@ -128,7 +128,7 @@ The root must be an existing directory and stays fixed for the lifetime of the p
 
 ## Automatic indexing
 
-Both stdio and HTTP watch saved files by default. Events are grouped over 300 ms, then the existing refresh checks the whole file list and hashes and reparses only changed documents. A full scan every 30 seconds covers missed events and replaced directories. Pass `--no-watch` to disable background watching; structural queries still refresh saved-file snapshots; line reads access saved source directly.
+Both stdio and HTTP watch saved files by default. Events are grouped over 300 ms, then the existing refresh checks the whole file list and hashes and reparses only changed documents. When watched files are clean, queries respond directly from memory without re-parsing; a full scan every 30 seconds covers missed events and replaced directories. Pass `--no-watch` to disable background watching; structural queries still refresh saved-file snapshots; line reads access saved source directly. Pass `--response-format structured|text|both` to control whether `content[].text` contains a short summary (`structured`, the default to avoid duplicating `structuredContent`), full JSON without `structuredContent` (`text`), or both (`both`).
 
 Watch covers Markdown, MyST configuration, local plugin definitions, bibliography, and attachment changes. Symlinks, the root's cache directory, and paths matched by the root's [`.chromaignore`](CLI.md#exclude-files-with-chromaignore) are excluded. Editing `.chromaignore` refreshes the index. SIGINT/SIGTERM stops both watcher and transport. The [CLI watch command](CLI.md#keep-the-index-up-to-date) uses the same core and can run independently.
 
@@ -142,6 +142,7 @@ File arguments are exact paths relative to the server root. Optional arguments m
 | `index_documents` | `rebuild` | Refresh available documents and return their count |
 | `list_notes` | `unresolved` | Files and titles |
 | `search_notes` | `tags`, `exactTag`, `where`, `hasProperty` | AND search; at least one tag/property filter is required |
+| `search_text` | **`pattern`**, `file`, `regex`, `caseSensitive`, `includeContent`, `limit`, `maxChars` | Search saved source lines grouped by owning heading path, with optional budgeted section bodies |
 | `get_backlinks` | **`file`**, `term` | Incoming references to a document or term |
 | `list_sections` | **`file`** | A tree of section titles |
 | `read_section` | **`file`**, **one of `title`, `headingPath`, `id`, `label`, or `line`**, `includeChildren`, `sourceHash` | Original Markdown, including child sections by default |
@@ -190,7 +191,7 @@ The existing `ids` mode reads terms and glossaries, deduplicates IDs, and preser
 
 ## Results and saved-file behavior
 
-Results contain retrieval information and `complete`. They omit cache paths, versions, hashes, parser ranges and records. Observed shell-search line numbers may be supplied to read tools. MCP returns the same concise result as `structuredContent` and JSON text `content`. Partial results use `complete: false` and `isError: true`, preserving successful items alongside `issues` or per-item errors. SDK input validation errors may have text content without `structuredContent`.
+Results contain retrieval information and `complete`. They omit cache paths, versions, hashes, parser ranges and records. Observed shell-search line numbers may be supplied to read tools. By default (`--response-format structured`), MCP returns the concise object in `structuredContent` with a short one-line summary in `content[].text`; `--response-format text` or `both` puts full JSON in `content[].text`. Non-blocking warnings set `warningsCount` with `complete: true`; partial results use `complete: false` and `isError: true`, preserving successful items alongside `issues`, `errorsCount`, or per-item errors. SDK input validation errors may have text content without `structuredContent`.
 
 `issues` contains one short summary of relevant problems. File queries and section or explicit-item reads exclude unrelated document or source-range syntax diagnostics. File-wide frontmatter/configuration problems remain relevant. Global discovery, name-only term lookup, and backlinks retain project-wide completeness, as parsing failures can hide matches. Per-item errors and budget omissions always make a batch partial. The Node API and CLI `--debug` retain all snapshot diagnostics and project-wide status.
 
