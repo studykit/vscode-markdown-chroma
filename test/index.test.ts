@@ -526,6 +526,7 @@ test('CLI supports progressive per-command --help output', async () => {
   assert.equal(root.code, 0); assert.equal(root.stderr, '');
   assert.match(root.stdout, /markdown-chroma <command> --help/);
   assert.match(root.stdout, /markdown-chroma --tutorial/);
+  assert.match(root.stdout, /markdown-chroma --plugin-tutorial/);
   assert.doesNotMatch(root.stdout, /definitionHeading:/);
   const tutorialFlag = await run('--tutorial');
   const tutorialCmd = await run('tutorial');
@@ -537,6 +538,17 @@ test('CLI supports progressive per-command --help output', async () => {
   assert.match(tutorialFlag.stdout, /--strict/);
   assert.match(tutorialFlag.stdout, /backlinks --term/);
   assert.match(tutorialFlag.stdout, /read-section/);
+  assert.match(tutorialFlag.stdout, /--plugin-tutorial/);
+  assert.doesNotMatch(tutorialFlag.stdout, /export default/);
+  const pluginTutorialFlag = await run('--plugin-tutorial');
+  const pluginTutorialCmd = await run('plugin-tutorial');
+  assert.equal(pluginTutorialFlag.code, 0); assert.equal(pluginTutorialFlag.stderr, '');
+  assert.equal(pluginTutorialCmd.code, 0); assert.equal(pluginTutorialCmd.stderr, '');
+  assert.equal(pluginTutorialFlag.stdout, pluginTutorialCmd.stdout);
+  assert.match(pluginTutorialFlag.stdout, /project\.plugins/);
+  assert.match(pluginTutorialFlag.stdout, /--allow-project-plugins/);
+  assert.match(pluginTutorialFlag.stdout, /chroma\.index\.yml/);
+  assert.match(pluginTutorialFlag.stdout, /term_directives/);
   const indexHelp = await run('index', '--help');
   assert.equal(indexHelp.code, 0);
   assert.match(indexHelp.stdout, /chroma\.index\.yml/);

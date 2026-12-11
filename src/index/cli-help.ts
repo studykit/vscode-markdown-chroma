@@ -32,6 +32,7 @@ Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 er
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 
 Run "markdown-chroma --tutorial" for an agent workflow guide.
+Run "markdown-chroma --plugin-tutorial" for authoring and using MyST plugins.
 Run "markdown-chroma <command> --help" for command options and examples.
 See "markdown-chroma index --help" for .chromaignore and chroma.index.yml.
 `;
@@ -432,4 +433,75 @@ Pass --root <dir> if the target folder is not the current working directory.
      parse warnings; --json still includes "complete" and "diagnosticsCount".
    - Pass --strict to treat any scoped partial diagnostic as exit 1.
    - Exit codes: 0 ok, 1 error / check failure / --strict partial, 2 invalid arguments.
+
+Run "markdown-chroma --plugin-tutorial" for authoring and using MyST plugins.
+`;
+
+export const pluginTutorialText = `Markdown Chroma — Plugin Authoring & Usage Tutorial
+
+Chroma supports local MyST JavaScript (ESM) and declarative term plugins
+without executing untrusted code during indexing.
+
+1. Create and register a local ESM plugin (myst.yml -> project.plugins)
+   - myst.yml (at project root or folder):
+       version: 1
+       project:
+         plugins:
+           - ./plugins/custom.mjs
+   - plugins/custom.mjs:
+       import { u } from 'unist-builder';
+       export default {
+         directives: [{
+           name: 'greeting',
+           arg: { type: String, required: true },
+           run(data) {
+             return [u('paragraph', [u('text', \`Hello, \${data.arg}!\`)])];
+           },
+         }],
+         roles: [{
+           name: 'badge',
+           body: { type: String, required: true },
+           run(data) {
+             return [u('strong', [u('text', data.body)])];
+           },
+         }],
+       };
+
+2. Indexing behavior and chroma.index.yml
+   - Indexing inspects JavaScript default exports and literal Python plugin
+     dictionaries statically; plugin code is never executed while indexing.
+   - Confirmed names do not emit unknown directive/role warnings, while
+     structural lists/backlinks report pluginContentNotIndexed.
+   - Suppress expected plugin warnings or allow extra directive options in
+     chroma.index.yml at --root:
+       version: 1
+       plugins:
+         roles: { badge: ignore }
+         directives:
+           greeting: ignore
+           term-def:
+             allowOptions: ["status", "rules"]
+             allowUnknownOptions: true
+
+3. Expand or preview plugins on demand
+   - CLI explicit expansion at an observed opening line:
+       markdown-chroma expand-directive docs/guide.md --line 42 --allow-project-plugins
+   - MCP expansion: enable "markdownChroma.mcp.projectPlugins": true in a
+     trusted VS Code workspace (and restart the MCP server).
+   - VS Code Preview: enable "markdownChroma.preview.projectPlugins": true in a
+     trusted workspace.
+
+4. Declarative custom term directives (no code execution)
+   - Map custom term directive names and option spellings in myst.yml under
+     project.settings.markdown_chroma.term_directives:
+       version: 1
+       project:
+         settings:
+           markdown_chroma:
+             term_directives:
+               kb-term:
+                 aliases: names
+                 formerly: previous
+   - Pair with plugins.directives.kb-term.allowOptions in chroma.index.yml
+     if the directive carries extra metadata options.
 `;

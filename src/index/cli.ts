@@ -2,7 +2,7 @@ import { CHECK_KINDS } from '../folder-glossary';
 import { IndexService, errorRecord, type IndexQuery, type QueryCommand } from './query';
 import { IndexError, SCHEMA_VERSION } from './types';
 import { formatCliResult, formatCliError, presentResult, presentError, retrievalStatus } from './presentation';
-import { formatHelp, tutorialText } from './cli-help';
+import { formatHelp, pluginTutorialText, tutorialText } from './cli-help';
 
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
@@ -20,6 +20,7 @@ function parseArguments(argv: string[]): Arguments {
   const end = argv.indexOf('--'), options = end < 0 ? argv : argv.slice(0, end);
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') return { command: 'help', positional: [], values: new Map() };
   if (argv[0] === '--tutorial' || argv[0] === 'tutorial') return { command: 'tutorial', positional: [], values: new Map() };
+  if (argv[0] === '--plugin-tutorial' || argv[0] === 'plugin-tutorial') return { command: 'plugin-tutorial', positional: [], values: new Map() };
   if (argv[0] === 'help') return { command: 'help', positional: argv[1] && commands[argv[1]] ? [argv[1]] : [], values: new Map() };
   if (options.includes('--help') || options.includes('-h'))
     return { command: 'help', positional: commands[argv[0]] ? [argv[0]] : [], values: new Map() };
@@ -70,6 +71,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     parsed = parseArguments(argv);
     if (parsed.command === 'help') { io.stdout(formatHelp(parsed.positional[0])); return 0; }
     if (parsed.command === 'tutorial') { io.stdout(tutorialText); return 0; }
+    if (parsed.command === 'plugin-tutorial') { io.stdout(pluginTutorialText); return 0; }
     const { command, positional, values } = parsed;
     const get = (name: string) => values.get(name)?.[0]; const has = (name: string) => values.has(name);
     let where: Record<string, string | number | boolean | null> = {};
