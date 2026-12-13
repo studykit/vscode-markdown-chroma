@@ -6,8 +6,16 @@ import { MarkdownIndex, unresolved } from './project';
 import { readBatch } from './batch';
 import { expandDirective, type ExpansionOptions } from './expansion';
 import { extract } from './parser';
+import { runProjectValidators } from './validators';
 import { IndexError, errorRecord, isPartialDiagnostic, SCHEMA_VERSION, normalizeTag, type Diagnostic, type DocumentIndex, type Glossary, type Term } from './types';
 export { errorRecord } from './types';
+
+export interface IndexServiceOptions extends ExpansionOptions {
+  noCache?: boolean;
+  allowProjectValidators?: boolean;
+  validatorWorkerFile?: string;
+  validatorTimeoutMs?: number;
+}
 
 const text = z.string().min(1);
 const file = text.describe('Root-relative Markdown file path; use paths returned by list_notes.');
@@ -31,6 +39,7 @@ export const querySchemas = {
     excludeOutgoing: z.array(text).min(1).optional(),
     ignoreAnchors: z.array(text).min(1).optional(),
     checks: z.array(z.enum(CHECK_KINDS)).min(1).optional(),
+    validators: z.array(text).min(1).optional(),
   }),
   diagnostics: z.strictObject({ ...scope, code: text.optional() }),
   notes: z.strictObject({ unresolved: z.boolean().optional() }),
@@ -76,7 +85,10 @@ export type QueryArguments<C extends QueryCommand> = z.infer<(typeof querySchema
 export type IndexQuery = { [C in QueryCommand]: { command: C; arguments: QueryArguments<C> } }[QueryCommand];
 export type ReadItem = ((Term | Glossary) & { kind: 'term' | 'glossary'; status: 'ok'; content: string })
   | { selector: string; status: 'error'; error: ReturnType<typeof errorRecord> };
-export type QueryResult = Awaited<ReturnType<typeof executeQuery>> | Awaited<ReturnType<typeof expandDirective>>;
+export type QueryResult =
+  | Awaited<ReturnType<typeof executeQuery>>
+  | Awaited<ReturnType<typeof executeCheck>>
+  | Awaited<ReturnType<typeof expandDirective>>;
 
 /** A root-bound service. Requests serialize so each reads one coherent, refreshed snapshot. */
 export class IndexService {
@@ -86,8 +98,8 @@ export class IndexService {
   private watchHealthy = false;
   private watchDirty = false;
   private watchMutationSeq = 0;
-  constructor(root?: string, cacheDirectory?: string, private readonly expansionOptions: ExpansionOptions & { noCache?: boolean } = {}) {
-    this.index = new MarkdownIndex(root, cacheDirectory, { noCache: expansionOptions.noCache });
+  constructor(root?: string, cacheDirectory?: string, private readonly serviceOptions: IndexServiceOptions = {}) {
+    this.index = new MarkdownIndex(root, cacheDirectory, { noCache: serviceOptions.noCache });
   }
   get root() { return this.index.root; }
   get cacheFile() { return this.index.cacheFile; }
@@ -122,7 +134,8 @@ export class IndexService {
         if (this.watchActive && this.watchHealthy && this.watchMutationSeq === seq) this.watchDirty = false;
       }
       options.signal?.throwIfAborted();
-      if (validated.command === 'expand-directive') return expandDirective(this.index, validated.arguments, this.expansionOptions, options.signal);
+      if (validated.command === 'expand-directive') return expandDirective(this.index, validated.arguments, this.serviceOptions, options.signal);
+      if (validated.command === 'check') return executeCheck(this.index, validated.arguments, this.serviceOptions, options.signal);
       return executeQuery(this.index, validated);
     });
     this.pending = operation.catch(() => undefined);
@@ -300,8 +313,112 @@ function executeDocumentQuery(index: MarkdownIndex, document: DocumentIndex, dia
   }
 }
 
+async function executeCheck(
+  index: MarkdownIndex,
+  args: QueryArguments<'check'>,
+  options: IndexServiceOptions,
+  signal?: AbortSignal,
+) {
+  const documents = index.data.documents;
+  const glob = (pattern: string) => new Minimatch(pattern.replace(/^\.\//, ''), { platform: 'linux', dot: true, nonegate: true, nocomment: true, nobrace: true, noext: true });
+  const includes = args.include?.map(glob);
+  const excludes = args.exclude?.map(glob) ?? [];
+  const excludeOutgoing = [...index.checkConfig.excludeOutgoing, ...(args.excludeOutgoing ?? [])].map(glob);
+  const ignoreAnchors = [...index.checkConfig.ignoreAnchors, ...(args.ignoreAnchors ?? [])].map(pattern => {
+    try { return new RegExp(pattern); }
+    catch { throw new IndexError('invalidArguments', `Invalid --ignore-anchor regular expression: ${pattern}`); }
+  });
+  const inScope = (file: string) => (!includes || includes.some(m => m.match(file))) && !excludes.some(m => m.match(file));
+  const activeChecks = new Set<CheckKind>(args.checks ?? index.checkConfig.checks ?? CHECK_KINDS);
+  const checked = documents.filter(document => inScope(document.file) && !excludeOutgoing.some(m => m.match(document.file)));
+  const broken: { file: string; line: number; column: number; target: string; fragment?: string; kind: string; status: string; raw: string; message: string }[] = [];
+  for (const document of checked) {
+    for (const ref of document.outgoing) {
+      if (!unresolved(ref)) continue;
+      const status = ref.resolution?.status ?? 'missing';
+      const fragmentStatus = ref.resolution?.fragmentStatus;
+      if (status === 'found' && ref.fragment !== null && fragmentStatus === 'missing') {
+        const decoded = (() => { try { return decodeURIComponent(ref.fragment!); } catch { return ref.fragment!; } })();
+        if (ignoreAnchors.some(pattern => pattern.test(decoded))) continue;
+      }
+      const isAnchor = status === 'found' && !!fragmentStatus;
+      const category: CheckKind = isAnchor || ref.kind === 'ref' ? 'anchor'
+        : ref.kind === 'term' ? 'term'
+        : ref.kind === 'citation' ? 'citation'
+        : 'file';
+      if (!activeChecks.has(category)) continue;
+      const kind = isAnchor ? 'anchor' : ref.kind === 'link' ? 'file' : ref.kind;
+      const reason = isAnchor ? `Target anchor #${ref.fragment} is ${fragmentStatus}`
+        : `Target ${ref.target || ref.raw} is ${status}`;
+      broken.push({
+        file: document.file, line: ref.startLine, column: ref.column, target: ref.target,
+        ...(ref.fragment !== null ? { fragment: ref.fragment } : {}),
+        kind, status: isAnchor ? fragmentStatus! : status, raw: ref.raw, message: reason,
+      });
+    }
+  }
+  const checkedFileNames = checked.map(d => d.file);
+  const checkedBaseDiagnostics = [...index.data.diagnostics, ...checked.flatMap(d => d.diagnostics)];
+  const nonBlockingCheckCodes = new Set([
+    'invalidFrontmatter',
+    'mystSyntax',
+    'pluginContentNotIndexed',
+    'pluginDefinitionsUnavailable',
+    'folderGlossary',
+    'bibliographyUnavailable',
+    'invalidBibliography',
+  ]);
+  const baseBlockingDiagnostics = index.data.diagnostics.length > 0
+    || checked.some(d => d.diagnostics.some(diag => !nonBlockingCheckCodes.has(diag.code)));
+
+  const validatorRun = await runProjectValidators(index, checked, args.validators, options, signal);
+  if (!validatorRun) {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      complete: !broken.length && !checkedBaseDiagnostics.some(isPartialDiagnostic),
+      checkedFiles: checked.length,
+      brokenCount: broken.length,
+      broken,
+      checks: [...activeChecks],
+      hasBlockingDiagnostics: baseBlockingDiagnostics,
+      checkedFileNames,
+      ...(index.diagnostics.length ? { diagnostics: index.diagnostics } : {}),
+    };
+  }
+
+  const validatorErrorCount = validatorRun.findings.filter(item => item.severity === 'error').length;
+  const validatorWarningCount = validatorRun.findings.filter(item => item.severity === 'warning').length;
+  const validatorFindingCount = validatorRun.findings.length;
+  const allDiagnostics = [...index.diagnostics, ...validatorRun.diagnostics];
+  const checkedDiagnostics = [...checkedBaseDiagnostics, ...validatorRun.diagnostics];
+  const complete = !broken.length
+    && validatorErrorCount === 0
+    && validatorRun.validatorErrors.length === 0
+    && !checkedDiagnostics.some(isPartialDiagnostic);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    complete,
+    checkedFiles: checked.length,
+    brokenCount: broken.length,
+    broken,
+    checks: [...activeChecks],
+    hasBlockingDiagnostics: baseBlockingDiagnostics || validatorRun.validatorErrors.length > 0,
+    checkedFileNames,
+    validatorFindingCount,
+    validatorErrorCount,
+    validatorWarningCount,
+    findings: validatorRun.findings,
+    validators: validatorRun.validators,
+    ...(validatorRun.validatorErrors.length ? { validatorErrors: validatorRun.validatorErrors } : {}),
+    ...(validatorRun.logs ? { validatorLogs: validatorRun.logs } : {}),
+    ...(allDiagnostics.length ? { diagnostics: allDiagnostics } : {}),
+  };
+}
+
 function executeQuery(index: MarkdownIndex, query: IndexQuery) {
-  if (query.command === 'expand-directive') throw new IndexError('internalError', 'Expansion must use the asynchronous service.');
+  if (query.command === 'expand-directive' || query.command === 'check') {
+    throw new IndexError('internalError', 'Check and expansion must use the asynchronous service.');
+  }
   if (query.command === 'read-lines') return { schemaVersion: SCHEMA_VERSION, complete: true, diagnostics: [] as Diagnostic[], ...index.readLines(query.arguments) };
   const envelope = <T extends object>(result: T, complete = index.complete): T & { schemaVersion: number; complete: boolean; diagnostics?: Diagnostic[] } =>
     ({ schemaVersion: SCHEMA_VERSION, complete, ...result, ...(index.diagnostics.length ? { diagnostics: index.diagnostics } : {}) });
@@ -312,62 +429,6 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
   }
   switch (query.command) {
     case 'index': return envelope({ root: index.root, cacheFile: index.cacheFile, generation: index.data.generation, documentCount: documents.length, ...index.stats });
-    case 'check': {
-      const glob = (pattern: string) => new Minimatch(pattern.replace(/^\.\//, ''), { platform: 'linux', dot: true, nonegate: true, nocomment: true, nobrace: true, noext: true });
-      const includes = query.arguments.include?.map(glob);
-      const excludes = query.arguments.exclude?.map(glob) ?? [];
-      const excludeOutgoing = [...index.checkConfig.excludeOutgoing, ...(query.arguments.excludeOutgoing ?? [])].map(glob);
-      const ignoreAnchors = [...index.checkConfig.ignoreAnchors, ...(query.arguments.ignoreAnchors ?? [])].map(pattern => {
-        try { return new RegExp(pattern); }
-        catch { throw new IndexError('invalidArguments', `Invalid --ignore-anchor regular expression: ${pattern}`); }
-      });
-      const inScope = (file: string) => (!includes || includes.some(m => m.match(file))) && !excludes.some(m => m.match(file));
-      const activeChecks = new Set<CheckKind>(query.arguments.checks ?? index.checkConfig.checks ?? CHECK_KINDS);
-      const checked = documents.filter(document => inScope(document.file) && !excludeOutgoing.some(m => m.match(document.file)));
-      const broken: { file: string; line: number; column: number; target: string; fragment?: string; kind: string; status: string; raw: string; message: string }[] = [];
-      for (const document of checked) {
-        for (const ref of document.outgoing) {
-          if (!unresolved(ref)) continue;
-          const status = ref.resolution?.status ?? 'missing';
-          const fragmentStatus = ref.resolution?.fragmentStatus;
-          if (status === 'found' && ref.fragment !== null && fragmentStatus === 'missing') {
-            const decoded = (() => { try { return decodeURIComponent(ref.fragment!); } catch { return ref.fragment!; } })();
-            if (ignoreAnchors.some(pattern => pattern.test(decoded))) continue;
-          }
-          const isAnchor = status === 'found' && !!fragmentStatus;
-          const category: CheckKind = isAnchor || ref.kind === 'ref' ? 'anchor'
-            : ref.kind === 'term' ? 'term'
-            : ref.kind === 'citation' ? 'citation'
-            : 'file';
-          if (!activeChecks.has(category)) continue;
-          const kind = isAnchor ? 'anchor' : ref.kind === 'link' ? 'file' : ref.kind;
-          const reason = isAnchor ? `Target anchor #${ref.fragment} is ${fragmentStatus}`
-            : `Target ${ref.target || ref.raw} is ${status}`;
-          broken.push({
-            file: document.file, line: ref.startLine, column: ref.column, target: ref.target,
-            ...(ref.fragment !== null ? { fragment: ref.fragment } : {}),
-            kind, status: isAnchor ? fragmentStatus! : status, raw: ref.raw, message: reason,
-          });
-        }
-      }
-      const checkedFileNames = checked.map(d => d.file);
-      const checkedDiagnostics = [...index.data.diagnostics, ...checked.flatMap(d => d.diagnostics)];
-      const nonBlockingCheckCodes = new Set([
-        'invalidFrontmatter',
-        'mystSyntax',
-        'pluginContentNotIndexed',
-        'pluginDefinitionsUnavailable',
-        'folderGlossary',
-        'bibliographyUnavailable',
-        'invalidBibliography',
-      ]);
-      const hasBlockingDiagnostics = index.data.diagnostics.length > 0
-        || checked.some(d => d.diagnostics.some(diag => !nonBlockingCheckCodes.has(diag.code)));
-      return envelope(
-        { checkedFiles: checked.length, brokenCount: broken.length, broken, checks: [...activeChecks], hasBlockingDiagnostics, checkedFileNames },
-        !broken.length && !checkedDiagnostics.some(isPartialDiagnostic),
-      );
-    }
     case 'diagnostics': {
       const fileFilter = query.arguments.file ? index.document(query.arguments.file).file : undefined;
       const entries = index.diagnostics.filter(d => (!fileFilter || d.file === fileFilter) && (!query.arguments.code || d.code === query.arguments.code));

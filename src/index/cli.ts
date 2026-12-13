@@ -6,7 +6,7 @@ import { formatHelp, pluginTutorialText, tutorialText } from './cli-help';
 
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
-  index: ['rebuild'], check: ['include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks'], diagnostics: ['code'], notes: ['unresolved'],
+  index: ['rebuild'], check: ['include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks', 'validator', 'allow-validators'], diagnostics: ['code'], notes: ['unresolved'],
   'search-text': ['regex', 'case-sensitive', 'include-content', 'limit', 'max-chars'],
   search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
@@ -35,8 +35,8 @@ const commandAliases: Record<string, string> = {
   'read-items': 'read', read_items: 'read',
 };
 const resolveCommand = (name: string) => commandAliases[name] ?? name;
-const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins', 'regex', 'case-sensitive', 'include-content']);
-const repeated = new Set(['id', 'tag', 'has-property', 'include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks']);
+const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins', 'allow-validators', 'regex', 'case-sensitive', 'include-content']);
+const repeated = new Set(['id', 'tag', 'has-property', 'include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks', 'validator']);
 interface Arguments { command: string; positional: string[]; values: Map<string, string[]> }
 function parseArguments(argv: string[]): Arguments {
   const end = argv.indexOf('--'), options = end < 0 ? argv : argv.slice(0, end);
@@ -113,13 +113,17 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     const queryArguments: Record<string, unknown> = {};
     const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent' };
     for (const [name, list] of values) {
-      if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', 'where', 'no-children', 'allow-project-plugins'].includes(name)) continue;
+      if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', 'where', 'no-children', 'allow-project-plugins', 'allow-validators'].includes(name)) continue;
       const key = name === 'id' ? (command === 'read-section' ? 'id' : 'ids') : mapping[name] ?? name;
       if (name === 'checks') {
         const items = list.flatMap(entry => entry.split(',').map(part => part.trim()).filter(Boolean));
         const invalid = items.filter(item => !(CHECK_KINDS as readonly string[]).includes(item));
         if (!items.length || invalid.length) throw new IndexError('invalidArguments', `Invalid --checks value: ${invalid.join(', ') || '(empty)'}. Expected: ${CHECK_KINDS.join(', ')}.`);
         queryArguments[key] = [...new Set(items)];
+      } else if (name === 'validator') {
+        const items = list.flatMap(entry => entry.split(',').map(part => part.trim()));
+        if (!items.length || items.some(item => !item)) throw new IndexError('invalidArguments', 'Invalid --validator value: expected non-empty validator ID(s).');
+        queryArguments.validators = [...new Set(items)];
       } else if (name === 'heading-path' || name === 'select') {
         try { queryArguments[key] = JSON.parse(list[0]); }
         catch { throw new IndexError('invalidArguments', `--${name} must be a JSON array.`); }
@@ -140,7 +144,11 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
         if (positional[1]) queryArguments.file = positional[1];
       } else queryArguments.file = positional[0];
     }
-    const service = new IndexService(get('root'), get('cache-dir'), { allowProjectPlugins: has('allow-project-plugins'), noCache: has('no-cache') });
+    const service = new IndexService(get('root'), get('cache-dir'), {
+      allowProjectPlugins: has('allow-project-plugins'),
+      allowProjectValidators: has('allow-validators'),
+      noCache: has('no-cache'),
+    });
     const query = { command: command as QueryCommand, arguments: queryArguments } as IndexQuery;
     const result = await service.execute(query), status = retrievalStatus(result, query);
     if (has('debug')) for (const diagnostic of result.diagnostics ?? []) io.stderr(`${diagnostic.file ?? '.'}${diagnostic.line ? ':' + diagnostic.line : ''}: ${diagnostic.code}: ${diagnostic.message}\n`);
@@ -162,12 +170,24 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     const queryCommands = new Set(['notes', 'search', 'search-text', 'backlinks', 'sections', 'read-section', 'read-lines', 'read-frontmatter', 'tables', 'images', 'glossaries', 'terms', 'read-term', 'read-glossary', 'read']);
     const hasItemFailure = 'items' in result && result.items.some(item => item.status !== 'ok');
     const strictFail = !status.complete || status.diagnostics.length > 0;
-    if (has('debug')) return result.complete ? 0 : 1;
     if (command === 'check') {
+      const validatorErrorCount = 'validatorErrorCount' in result ? result.validatorErrorCount : 0;
+      const validatorWarningCount = 'validatorWarningCount' in result ? result.validatorWarningCount : 0;
+      const validatorFailureCount = 'validatorErrors' in result && Array.isArray(result.validatorErrors) ? result.validatorErrors.length : 0;
+      const hasBlocking = ('brokenCount' in result && result.brokenCount > 0)
+        || ('hasBlockingDiagnostics' in result && result.hasBlockingDiagnostics)
+        || validatorErrorCount > 0
+        || validatorFailureCount > 0;
+      if (has('debug')) {
+        return has('strict')
+          ? (strictFail || hasBlocking || validatorWarningCount > 0 ? 1 : 0)
+          : (result.complete && !hasBlocking ? 0 : 1);
+      }
       return has('strict')
-        ? (strictFail ? 1 : 0)
-        : ('brokenCount' in result && result.brokenCount === 0 && !('hasBlockingDiagnostics' in result && result.hasBlockingDiagnostics) ? 0 : 1);
+        ? (strictFail || hasBlocking || validatorWarningCount > 0 ? 1 : 0)
+        : (hasBlocking ? 1 : 0);
     }
+    if (has('debug')) return result.complete ? 0 : 1;
     if (queryCommands.has(command)) return hasItemFailure ? 1 : has('strict') ? (strictFail ? 1 : 0) : 0;
     return (has('strict') ? strictFail : !status.complete) ? 1 : 0;
   } catch (error) {

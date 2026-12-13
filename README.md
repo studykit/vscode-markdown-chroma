@@ -88,6 +88,7 @@ For project plugin errors, run **Markdown Chroma: Show Project Plugin Logs**. Af
 ## CLI and MCP guides
 
 - [CLI: search, source reads, selective directive expansion, and automatic indexing](https://github.com/studykit/vscode-markdown-chroma/blob/main/docs/CLI.md)
+- [Project validators: custom cross-document rules in `markdown-chroma check`](https://github.com/studykit/vscode-markdown-chroma/blob/main/docs/VALIDATORS.md)
 - [MCP server: VS Code setup, stdio and URL connections, tools, and shared API](https://github.com/studykit/vscode-markdown-chroma/blob/main/docs/MCP.md)
 
 ## What to expect

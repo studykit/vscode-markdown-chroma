@@ -32,10 +32,25 @@ const pluginConfigSchema = z.strictObject({
 const regexPatternSchema = z.string().min(1).max(256).refine(value => {
   try { new RegExp(value); return true; } catch { return false; }
 }, 'Expected a valid regular expression.');
+const validatorIdSchema = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'Expected a validator ID starting with an ASCII letter or digit and containing only letters, digits, dots, underscores, or hyphens.');
+const validatorPathSchema = z.string().trim().min(1).max(512).refine(value => {
+  if (/^[\/]|[\u0000-\u001f\\]/.test(value) || /^[a-z][a-z\d+.-]*:/i.test(value)) return false;
+  if (!/\.(?:mjs|js)$/i.test(value)) return false;
+  const normalized = posix.normalize(value);
+  return normalized !== '.' && normalized !== '..' && !normalized.startsWith('../');
+}, 'Expected a root-relative .mjs or .js validator module path.');
+const validatorEntrySchema = z.strictObject({
+  id: validatorIdSchema,
+  path: validatorPathSchema,
+  include: z.array(globSchema).min(1).max(64).optional(),
+  exclude: z.array(globSchema).min(1).max(64).optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+});
 const checkConfigSchema = z.strictObject({
   ignoreAnchors: z.array(regexPatternSchema).max(64).optional(),
   excludeOutgoing: z.array(globSchema).max(64).optional(),
   checks: z.array(z.enum(CHECK_KINDS)).min(1).max(4).optional(),
+  validators: z.array(validatorEntrySchema).max(32).refine(items => new Set(items.map(item => item.id)).size === items.length, 'Validator IDs must be unique.').optional(),
 });
 const frontmatterConfigSchema = z.strictObject({
   lenient: z.boolean().optional(),
@@ -51,12 +66,13 @@ type Rule = { matcher: Minimatch; definitionHeading: string };
 export type PluginIndexAction = z.infer<typeof pluginActionSchema>;
 export type DirectivePluginConfig = z.infer<typeof directivePluginEntrySchema>;
 export type PluginIndexConfig = { roles: Record<string, PluginIndexAction>; directives: Record<string, DirectivePluginConfig> };
-export type CheckIndexConfig = { ignoreAnchors: string[]; excludeOutgoing: string[]; checks?: CheckKind[] };
+export interface CheckValidatorConfig { id: string; path: string; include?: string[]; exclude?: string[]; options?: Record<string, unknown> }
+export type CheckIndexConfig = { ignoreAnchors: string[]; excludeOutgoing: string[]; checks?: CheckKind[]; validators: CheckValidatorConfig[] };
 export type FrontmatterIndexConfig = { lenient?: boolean };
 export type FolderGlossaryConfig = { rules: Rule[]; plugins: PluginIndexConfig; check: CheckIndexConfig; frontmatter: FrontmatterIndexConfig; error?: string };
 export type FolderGlossaryMatch = { heading?: string; error?: string };
 const emptyPlugins = (): PluginIndexConfig => ({ roles: {}, directives: {} });
-const emptyCheck = (): CheckIndexConfig => ({ ignoreAnchors: [], excludeOutgoing: [] });
+const emptyCheck = (): CheckIndexConfig => ({ ignoreAnchors: [], excludeOutgoing: [], validators: [] });
 const emptyFrontmatter = (): FrontmatterIndexConfig => ({});
 
 export function parseFolderGlossaryConfig(source: string | undefined): FolderGlossaryConfig {
@@ -74,6 +90,13 @@ export function parseFolderGlossaryConfig(source: string | undefined): FolderGlo
             ...(entry.allowUnknownOptions !== undefined ? { allowUnknownOptions: entry.allowUnknownOptions } : {}),
           };
     }
+    const validators: CheckValidatorConfig[] = (config.check?.validators ?? []).map(entry => ({
+      id: entry.id,
+      path: posix.normalize(entry.path),
+      ...(entry.include ? { include: [...entry.include] } : {}),
+      ...(entry.exclude ? { exclude: [...entry.exclude] } : {}),
+      ...(entry.options ? { options: JSON.parse(JSON.stringify(entry.options)) as Record<string, unknown> } : {}),
+    }));
     return {
       rules: (config.glossaries ?? []).map(({ include, definitionHeading }) => ({
         matcher: new Minimatch(include.replace(/^\.\//, ''), { platform: 'linux', nonegate: true, nocomment: true, nobrace: true, noext: true }),
@@ -87,6 +110,7 @@ export function parseFolderGlossaryConfig(source: string | undefined): FolderGlo
         ignoreAnchors: [...(config.check?.ignoreAnchors ?? [])],
         excludeOutgoing: [...(config.check?.excludeOutgoing ?? [])],
         ...(config.check?.checks ? { checks: [...config.check.checks] } : {}),
+        validators,
       },
       frontmatter: {
         ...(config.frontmatter?.lenient !== undefined ? { lenient: config.frontmatter.lenient } : {}),

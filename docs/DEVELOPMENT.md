@@ -77,8 +77,9 @@ Choose verification according to the change:
 | Opt-in MyST preview plugin lifecycle, diagnostics, isolated parsing, and local module loading | `src/myst-options.ts`, `src/preview-plugins/manager.ts`, `src/preview-plugins/events.ts`, `src/preview-plugins/diagnostics.ts`, `src/preview-plugins/worker.ts`, `src/preview-plugins/loader.ts` |
 | Preview styles, folding, icons, and tabs | `media/preview.css`, `media/preview.js` |
 | PDF export page assembly, browser lookup, light print theme, and headless printing (`dist/pdf-printer.cjs`, loaded on demand) | `src/pdf/document.ts`, `src/pdf/printer.ts`, `media/pdf.css` |
-| Persistent indexing, parsing, static plugin inspection, source reads, records, shared queries, batch reads, retrieval responses, and file watching | `src/index/project.ts`, `src/index/parser.ts`, `src/index/plugins.ts`, `src/index/types.ts`, `src/index/query.ts`, `src/index/batch.ts`, `src/index/presentation.ts`, `src/index/paths.ts`, `src/index/watch.ts`, `src/index/watch-cli.ts` |
+| Persistent indexing, parsing, static plugin inspection, shared reference resolution, source reads, records, shared queries, batch reads, retrieval responses, and file watching | `src/index/project.ts`, `src/index/parser.ts`, `src/index/plugins.ts`, `src/index/resolve.ts`, `src/index/types.ts`, `src/index/query.ts`, `src/index/batch.ts`, `src/index/presentation.ts`, `src/index/paths.ts`, `src/index/watch.ts`, `src/index/watch-cli.ts` |
 | CLI entry point and argument handling | `src/cli.ts`, `src/index/cli.ts` |
+| Opt-in `check` project validators and isolated worker execution (`dist/validator-worker.cjs`) | `src/index/validators.ts`, `src/index/validator-worker.ts` |
 | Explicit saved-source directive/include/embed expansion, selection and readable output | `src/index/expansion.ts`, `src/index/expansion-source.ts`, `src/preview-plugins/expansion-parser.ts` |
 | Public Node API exports and MyST book transform | `src/index/index.ts`, `src/myst-folder-glossary.ts` |
 | MCP entry point, transport selection, stdio / HTTP lifecycle, and tools | `src/mcp.ts`, `src/mcp/cli.ts`, `src/mcp/stdio.ts`, `src/mcp/http.ts`, `src/mcp/server.ts` |

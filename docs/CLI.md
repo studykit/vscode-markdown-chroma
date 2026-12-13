@@ -308,11 +308,14 @@ check:
     - "^fb-"
   excludeOutgoing:
     - "docs/archive/**"
+  validators:
+    - id: evidence-pins
+      path: ./validators/evidence-pins.mjs
 frontmatter:
   lenient: true
 ```
 
-Run `markdown-chroma check --root . --no-cache --checks file,anchor --json` in CI or tests to validate selected check kinds (`file`, `anchor`, `term`, `citation`; all four by default) without writing cache files. Numeric tokens such as `@2.6` are not treated as citations, and files with YAML frontmatter errors still have their headings, anchors, outgoing links, and `{term}` references indexed. Add `--strict` to exit `1` when checked files or queries encounter parse warnings/partial diagnostics. Use `markdown-chroma backlinks <file#anchor> --json` or `markdown-chroma backlinks --term <id-or-name> --json` to query incoming references to a specific heading, label, or term. Set `frontmatter.lenient: false` to disable automatic quoting recovery for unquoted YAML colons.
+Run `markdown-chroma check --root . --no-cache --checks file,anchor --json` in CI or tests to validate selected check kinds (`file`, `anchor`, `term`, `citation`; all four by default) without writing cache files. Numeric tokens such as `@2.6` are not treated as citations, and files with YAML frontmatter errors still have their headings, anchors, outgoing links, and `{term}` references indexed. Add `--strict` to exit `1` when checked files or queries encounter parse warnings/partial diagnostics. To run project validators declared under `check.validators`, pass `--allow-validators` (and optionally `--validator <id>`); declared validators stay skipped unless explicitly authorized (see [Project Validators](VALIDATORS.md)). Use `markdown-chroma backlinks <file#anchor> --json` or `markdown-chroma backlinks --term <id-or-name> --json` to query incoming references to a specific heading, label, or term. Set `frontmatter.lenient: false` to disable automatic quoting recovery for unquoted YAML colons.
 
 Ignored plugin names suppress `pluginContentNotIndexed` and unknown role/directive diagnostics, and `allowOptions` / `allowUnknownOptions` suppress `unexpected option` warnings while preserving option values under `meta` so index, list, and backlink commands complete cleanly (`complete: true`). Unlisted names and typos still produce `mystSyntax` errors.
 

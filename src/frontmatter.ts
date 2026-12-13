@@ -1,8 +1,9 @@
-import { parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 
 export interface Frontmatter {
   endLine: number;
   values?: Record<string, unknown>;
+  keyLines?: Record<string, number>;
   error?: string;
   warning?: string;
 }
@@ -38,7 +39,8 @@ export function parseFrontmatter(source: string, options: FrontmatterParseOption
   if (end < 0) return;
   const yamlLines = lines.slice(1, end);
   try {
-    const document = parseDocument(yamlLines.join('\n'), { uniqueKeys: true });
+    let activeSource = yamlLines.join('\n');
+    const document = parseDocument(activeSource, { uniqueKeys: true });
     let warning: string | undefined;
     let active = document;
     if (document.errors.length) {
@@ -47,9 +49,11 @@ export function parseFrontmatter(source: string, options: FrontmatterParseOption
       if (options.lenient !== false && !duplicateKey) {
         const candidate = repairUnquotedColons(yamlLines);
         if (candidate.repaired) {
-          const retried = parseDocument(candidate.lines.join('\n'), { uniqueKeys: true });
+          const retriedSource = candidate.lines.join('\n');
+          const retried = parseDocument(retriedSource, { uniqueKeys: true });
           if (!retried.errors.length) {
             active = retried;
+            activeSource = retriedSource;
             warning = firstError;
           }
         }
@@ -60,7 +64,16 @@ export function parseFrontmatter(source: string, options: FrontmatterParseOption
     if (values !== null && (typeof values !== 'object' || Array.isArray(values))) {
       return { endLine: end + 1, error: 'Properties must be a YAML mapping.' };
     }
-    return { endLine: end + 1, values: (values ?? {}) as Record<string, unknown>, ...(warning ? { warning } : {}) };
+    const keyLines: Record<string, number> = {};
+    if (isMap(active.contents)) {
+      for (const pair of active.contents.items) {
+        if (isScalar(pair.key) && Array.isArray(pair.key.range) && typeof pair.key.range[0] === 'number') {
+          const line = activeSource.slice(0, pair.key.range[0]).split('\n').length + 1;
+          keyLines[String(pair.key.value)] = line;
+        }
+      }
+    }
+    return { endLine: end + 1, values: (values ?? {}) as Record<string, unknown>, keyLines, ...(warning ? { warning } : {}) };
   } catch (error) {
     return { endLine: end + 1, error: error instanceof Error ? error.message : 'Invalid YAML.' };
   }

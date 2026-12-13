@@ -14,7 +14,7 @@ export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   });
   if ('broken' in result && 'checkedFiles' in result) {
     const checkedSet = 'checkedFileNames' in result && Array.isArray(result.checkedFileNames) ? new Set(result.checkedFileNames as string[]) : undefined;
-    const scoped = checkedSet ? all.filter(issue => !issue.file || checkedSet.has(issue.file)) : all;
+    const scoped = checkedSet ? all.filter(issue => !issue.file || checkedSet.has(issue.file) || issue.code.startsWith('validator')) : all;
     return { complete: result.complete, diagnostics: scoped, ...split(scoped), issues: [] };
   }
   if ('summary' in result && 'entries' in result) {
@@ -114,9 +114,39 @@ const list = (rows: string[], empty: string) => rows.length ? rows.map(row => `-
 export function formatCliResult(result: QueryResult): string {
   if ('documentCount' in result) return `Indexed ${result.documentCount} documents${result.complete ? '' : ' (partial)'}.\n`;
   if ('broken' in result && 'checkedFiles' in result) {
-    if (!result.broken.length) return `Checked ${result.checkedFiles} ${result.checkedFiles === 1 ? 'file' : 'files'}. No broken links found.\n`;
-    const rows = result.broken.map(item => `- ${display(item.file)}:${item.line} [${item.kind}] ${display(item.raw)} — ${display(item.message)}\n`).join('');
-    return `${rows}Checked ${result.checkedFiles} ${result.checkedFiles === 1 ? 'file' : 'files'}: ${result.brokenCount} broken ${result.brokenCount === 1 ? 'reference' : 'references'}.\n`;
+    const filesLabel = `${result.checkedFiles} ${result.checkedFiles === 1 ? 'file' : 'files'}`;
+    if (!('validators' in result)) {
+      if (!result.broken.length) return `Checked ${filesLabel}. No broken links found.\n`;
+      const rows = result.broken.map(item => `- ${display(item.file)}:${item.line} [${item.kind}] ${display(item.raw)} — ${display(item.message)}\n`).join('');
+      return `${rows}Checked ${filesLabel}: ${result.brokenCount} broken ${result.brokenCount === 1 ? 'reference' : 'references'}.\n`;
+    }
+    const brokenRows = result.broken.map(item => `- ${display(item.file)}:${item.line} [${item.kind}] ${display(item.raw)} — ${display(item.message)}\n`).join('');
+    const findingRows = result.findings.map(finding => {
+      const loc = `${display(finding.path)}:${finding.line}${finding.column ? `:${finding.column}` : ''}`;
+      const rel = finding.related?.length
+        ? ` (related: ${finding.related.map(r => `${display(r.path)}${r.line ? `:${r.line}` : ''}${r.anchor ? `#${display(r.anchor)}` : ''}`).join(', ')})`
+        : '';
+      return `- ${loc} [${finding.severity}] ${display(finding.validator)}/${display(finding.ruleId)} — ${display(finding.message)}${rel}\n`;
+    }).join('');
+    const errorRows = (result.validatorErrors ?? []).map(err =>
+      `- validator error [${display(err.validator)}] (${display(err.code)})${err.path ? ` ${display(err.path)}` : ''}: ${display(err.message)}\n`,
+    ).join('');
+    const skipped = result.validators.filter(v => v.status === 'skipped');
+    const skippedRows = skipped.map(v =>
+      `- skipped validator [${display(v.id)}]: ${display(v.message ?? v.reason ?? 'unauthorized')}\n`,
+    ).join('');
+    const validatorFailureCount = result.validatorErrors?.length ?? 0;
+    const skippedCount = skipped.length;
+    if (!result.broken.length && !result.findings.length && !validatorFailureCount && !skippedCount) {
+      return `Checked ${filesLabel}. No broken links or validator findings found.\n`;
+    }
+    const parts: string[] = [];
+    if (result.brokenCount > 0) parts.push(`${result.brokenCount} broken ${result.brokenCount === 1 ? 'reference' : 'references'}`);
+    if (result.validatorErrorCount > 0) parts.push(`${result.validatorErrorCount} validator ${result.validatorErrorCount === 1 ? 'error' : 'errors'}`);
+    if (result.validatorWarningCount > 0) parts.push(`${result.validatorWarningCount} validator ${result.validatorWarningCount === 1 ? 'warning' : 'warnings'}`);
+    if (validatorFailureCount > 0) parts.push(`${validatorFailureCount} validator execution ${validatorFailureCount === 1 ? 'failure' : 'failures'}`);
+    if (skippedCount > 0) parts.push(`${skippedCount} skipped ${skippedCount === 1 ? 'validator' : 'validators'}`);
+    return `${brokenRows}${findingRows}${errorRows}${skippedRows}Checked ${filesLabel}: ${parts.join(', ')}.\n`;
   }
   if ('summary' in result && 'entries' in result) {
     if (!result.entries.length) return 'No diagnostics.\n';
@@ -200,7 +230,19 @@ const presentSelection = (selection: ReadSelection) => {
 export function presentResult(result: QueryResult, query?: IndexQuery): Record<string, unknown> & { complete: boolean } {
   let data: Record<string, unknown>;
   if ('documentCount' in result) data = { documents: result.documentCount };
-  else if ('broken' in result && 'checkedFiles' in result) data = { checkedFiles: result.checkedFiles, brokenCount: result.brokenCount, broken: result.broken };
+  else if ('broken' in result && 'checkedFiles' in result) data = {
+    checkedFiles: result.checkedFiles,
+    brokenCount: result.brokenCount,
+    broken: result.broken,
+    ...('validators' in result && Array.isArray(result.validators) ? {
+      validatorFindingCount: result.validatorFindingCount,
+      validatorErrorCount: result.validatorErrorCount,
+      validatorWarningCount: result.validatorWarningCount,
+      findings: result.findings,
+      validators: result.validators,
+      ...('validatorErrors' in result && result.validatorErrors?.length ? { validatorErrors: result.validatorErrors } : {}),
+    } : {}),
+  };
   else if ('summary' in result && 'entries' in result) data = {
     ...(result.file ? { file: result.file } : {}),
     summary: result.summary,

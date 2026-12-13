@@ -68,6 +68,11 @@ Root config files (optional):
       checks: ["file", "anchor", "term"]
       ignoreAnchors: ["^fb-"]
       excludeOutgoing: ["docs/archive/**"]
+      validators:
+        - id: evidence-pins
+          path: ./validators/evidence-pins.mjs
+          include: ["*.md"]
+          exclude: ["evidence/**"]
     frontmatter:
       lenient: true
 
@@ -84,11 +89,13 @@ Examples:
   markdown-chroma index --rebuild --root ./notes --json
 `,
 
-  check: `Usage: markdown-chroma check [--checks <kinds>] [--include <glob>...] [--exclude <glob>...] [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...] [global options]
+  check: `Usage: markdown-chroma check [--checks <kinds>] [--include <glob>...] [--exclude <glob>...] [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...] [--allow-validators] [--validator <id>...] [global options]
 
-Check Markdown/MyST links, directory links, anchors, {term}/{ref} references, and citations.
-Exits 0 when no broken references in the selected checks (or blocking index errors) are found, 1 otherwise.
-With --strict, also exits 1 if any checked file has parse warnings/diagnostics.
+Check Markdown/MyST links, directory links, anchors, {term}/{ref} references, citations,
+and optional project validators declared under check.validators in chroma.index.yml.
+Exits 0 when no broken references, validator errors, execution failures, or blocking index
+errors are found, 1 otherwise.
+With --strict, also exits 1 if any checked file has parse diagnostics or validator warnings.
 
 Options:
   --checks <kinds>           Comma-separated check kinds: file,anchor,term,citation (default: all; repeatable)
@@ -96,14 +103,20 @@ Options:
   --exclude <glob>           Exclude files from checking (repeatable)
   --exclude-outgoing <glob>  Skip outgoing link checks for matching files while keeping them as valid link targets (repeatable)
   --ignore-anchor <regex>    Ignore missing #anchor fragments matching regex (repeatable)
+  --allow-validators         Explicitly authorize executing check.validators modules declared in chroma.index.yml
+  --validator <id>           Run only matching declared validator ID(s) (comma-separated or repeatable)
 
-Defaults for checks, ignoreAnchors, and excludeOutgoing can also be set under check: in chroma.index.yml.
+Declared validators are skipped (never loaded or executed) unless --allow-validators is passed.
+Requesting --validator without --allow-validators fails with exit 1.
+Defaults for checks, ignoreAnchors, excludeOutgoing, and validators can be set under check: in chroma.index.yml.
 Use --no-cache in CI/tests to run purely in memory without writing cache files.
 
 ${globalFooter}
 
 Examples:
   markdown-chroma check --root . --no-cache --json
+  markdown-chroma check --root . --allow-validators --strict --json
+  markdown-chroma check --include "send.md" --allow-validators --validator evidence-pins --root . --json
   markdown-chroma check --checks file,anchor --include "docs/**" --root .
   markdown-chroma check --include "docs/**" --exclude-outgoing "docs/archive/**" --ignore-anchor "^fb-" --root .
 `,
@@ -436,6 +449,8 @@ Pass --root <dir> if the target folder is not the current working directory.
 3. Verify links and inspect diagnostics
    - Check selected link categories in CI without writing cache files:
        markdown-chroma check --no-cache --include "docs/**" --checks file,anchor --json
+   - Run opt-in project validators declared in chroma.index.yml (check.validators):
+       markdown-chroma check --allow-validators --strict --json
    - Available --checks values: file, anchor, term, citation (default: all four).
    - Summarize index warnings/errors without dumping records:
        markdown-chroma diagnostics --code mystSyntax --json
@@ -457,6 +472,9 @@ Pass --root <dir> if the target folder is not the current working directory.
          checks: ["file", "anchor", "term"]
          ignoreAnchors: ["^fb-"]
          excludeOutgoing: ["docs/archive/**"]
+         validators:
+           - id: evidence-pins
+             path: ./validators/evidence-pins.mjs
    - Allowed/unknown term-def options suppress unexpected-option warnings and appear
      under "meta" in terms --json and read-term --json.
    - Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or your OS user cache directory, so
@@ -541,4 +559,14 @@ without executing untrusted code during indexing.
                  formerly: previous
    - Pair with plugins.directives.kb-term.allowOptions in chroma.index.yml
      if the directive carries extra metadata options.
+
+5. Opt-in project check validators (chroma.index.yml -> check.validators)
+   - Declare local ESM validators under check.validators in chroma.index.yml
+     to validate saved documents and cross-document links during "check".
+   - Authorize explicitly on the CLI with --allow-validators (indexing and
+     --allow-project-plugins never authorize validators):
+       markdown-chroma check --root . --allow-validators --strict --json
+   - Default-export { validateDocument(document, context) } returning
+     findings with ruleId, severity ("error" | "warning"), line, message,
+     and optional related locations. See docs/VALIDATORS.md.
 `;

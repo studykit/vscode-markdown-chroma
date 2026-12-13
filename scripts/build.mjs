@@ -20,6 +20,7 @@ const builds = [
   { entryPoints: ['src/pdf/printer.ts'], outfile: 'dist/pdf-printer.cjs' },
   { entryPoints: ['src/preview-plugins/worker.ts'], outfile: 'dist/preview-plugin-worker.cjs' },
   { entryPoints: ['src/preview-plugins/loader.ts'], outfile: 'dist/preview-plugin-loader.cjs' },
+  { entryPoints: ['src/index/validator-worker.ts'], outfile: 'dist/validator-worker.cjs' },
   { entryPoints: ['src/mcp.ts'], outfile: 'dist/mcp.cjs' },
   { entryPoints: ['src/cli.ts'], outfile: 'dist/cli.cjs' },
   { entryPoints: ['src/index/index.ts'], outfile: 'dist/index.cjs' },
