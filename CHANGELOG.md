@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.12
+
+- Support opt-in project validators declared under `check.validators` in `chroma.index.yml` (`id`, root-relative `.mjs`/`.js` `path`, optional `include`/`exclude` globs, and `options`).
+- Require explicit authorization via `markdown-chroma check --allow-validators` (or `IndexService` `{ allowProjectValidators: true }`), support optional `--validator <id>` filtering, skip unauthorized validators by default without loading or importing their modules, and execute authorized validators in a fresh worker (`dist/validator-worker.cjs`) with shared `ReferenceResolver` link resolution (`context.resolveLink`), lazy read-only companion document access (`context.getDocument`), and YAML frontmatter key line tracking (`frontmatterLines`).
+- Report policy `findings`, `validators`, and `validatorErrors` separately from native `broken` references in text and `--json` output, fail `--strict` on validator warnings, and add the runnable `examples/check-validator` example and [validator authoring guide](docs/VALIDATORS.md).
+
 ## 0.2.11
 
 - Serve unchanged watch-mode MCP queries directly from memory via lightweight stat verification and dirty flags, and optimize CLI warm caches with directory config memoization, stat-signature prechecks, and `assetHash` shortcuts.
