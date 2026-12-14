@@ -223,7 +223,10 @@ export function parseIndex(file: string, source: string, settings: Record<string
     }
     if (node.type === 'obsidianTag') { addTag(node.name); return; }
     if (node.type === 'obsidianReference') {
-      addReference(node, node.embed ? 'embed' : 'wiki', node.target, node.fragment, node.raw);
+      const rawWiki = node.chromaSource !== undefined && node.chromaOffset !== undefined
+        ? /^(?:!)?\[\[[^\]\n]+\]\]/.exec(node.chromaSource.slice(node.chromaOffset))?.[0]
+        : undefined;
+      addReference(node, node.embed ? 'embed' : 'wiki', node.target, node.fragment, rawWiki ?? node.raw);
       if (node.embed && /\.(?:png|jpe?g|gif|svg|webp|avif|bmp|ico|tiff?)$/i.test(node.target)) document.images.push({
         ...common(node, `image-${document.images.length + 1}`), syntax: 'obsidian-embed', source: node.target, alt: node.display ?? '', figure,
       });

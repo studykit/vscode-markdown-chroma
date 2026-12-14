@@ -1,6 +1,6 @@
 /** Persisted records contain structure and references, never the document body. */
 export const SCHEMA_VERSION = 1;
-export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@11';
+export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@12';
 export interface Diagnostic { code: string; message: string; file?: string; line?: number; severity: 'warning' | 'error' }
 export function isPartialDiagnostic(diagnostic: Diagnostic): boolean {
   if (diagnostic.severity === 'error') return true;
