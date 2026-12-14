@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.13
+
+- Support global (file-optional) MyST `(label)=` lookup in `read-section --label <label>`, `read --select`, `backlinks --label <label>` / `--anchor <label>`, `IndexService`, and MCP (`read_section`, `read_items`, `get_backlinks`) using explicit-before-implicit precedence with structured `ambiguousLabel` candidates.
+- Add `markdown-chroma read-label` / MCP `read_label` and `{"kind":"label"}` batch selections to read non-section labeled content blocks (paragraphs, list items, admonitions/directives, tables, figures, code blocks) with exact line ranges, `targetKind`, owning `headingPath`, and optional `--owning-section` (`owningSection: true`).
+- Fix anchor-filtered `backlinks` matching for non-section labeled content blocks (`{ref}`, `[](#label)`, `@label`, `#label`) and fix `backlinks --json` `text` span tracking for wrapped, prefixed, and multibyte/Unicode lines (bumping `PARSER_VERSION` to `chroma-index@11`).
+
 ## 0.2.12
 
 - Support opt-in project validators declared under `check.validators` in `chroma.index.yml` (`id`, root-relative `.mjs`/`.js` `path`, optional `include`/`exclude` globs, and `options`).
