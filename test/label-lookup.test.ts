@@ -401,4 +401,56 @@ test('MCP parity for read_label, file-less read_section, get_backlinks, and read
   assert.equal(dup.complete, false);
   assert.equal(dup.error.code, 'ambiguousLabel');
   assert.deepEqual(dup.error.candidates.map((c: any) => c.file).sort(), ['a.md', 'c.md']);
+
+  // MCP pagination on read_label
+  const page1 = await call('read_label', { label: 'sec-a', maxChars: 60 });
+  assert.equal(page1.complete, true);
+  assert.equal(page1.truncated, true);
+  assert.equal(typeof page1.nextStartLine, 'number');
+  assert.equal(page1.totalEndLine, 14);
+  const page2 = await call('read_label', { label: 'sec-a', startLine: page1.nextStartLine, maxChars: 500 });
+  assert.equal(page2.complete, true);
+  assert.equal(page2.truncated, undefined);
+  assert.equal(page2.endLine, 14);
+});
+
+test('pagination on read-label and read-section via CLI and Node API', async t => {
+  const f = await createAcceptanceFixture(t);
+
+  // Page 1 in JSON
+  const p1 = await f.cli('read-label', 'sec-a', '--max-chars', '60', '--no-cache', '--json');
+  assert.equal(p1.code, 0, p1.stderr);
+  const j1 = p1.json();
+  assert.equal(j1.truncated, true);
+  assert.equal(j1.startLine, 3);
+  assert.equal(j1.totalEndLine, 14);
+  assert.equal(j1.nextStartLine, j1.endLine + 1);
+
+  // Page 1 in plain text appends continuation comment
+  const p1Text = await f.cli('read-label', 'sec-a', '--max-chars', '60', '--no-cache');
+  assert.equal(p1Text.code, 0, p1Text.stderr);
+  assert.match(p1Text.stdout, new RegExp(`continue with --start-line ${j1.nextStartLine}`));
+
+  // Page 2 resumes cleanly to end of section
+  const p2 = await f.cli('read-label', 'sec-a', '--start-line', String(j1.nextStartLine), '--max-chars', '500', '--no-cache', '--json');
+  assert.equal(p2.code, 0, p2.stderr);
+  const j2 = p2.json();
+  assert.equal(j2.truncated, undefined);
+  assert.equal(j2.startLine, j1.nextStartLine);
+  assert.equal(j2.endLine, 14);
+
+  // Full concatenation matches unpaginated read
+  const full = await f.cli('read-label', 'sec-a', '--no-cache', '--json');
+  assert.equal(j1.content + j2.content, full.json().content);
+
+  // read-section pagination works too
+  const secP1 = await f.cli('read-section', 'a.md', '--label', 'sec-a', '--max-chars', '60', '--no-cache', '--json');
+  assert.equal(secP1.code, 0, secP1.stderr);
+  assert.equal(secP1.json().truncated, true);
+  assert.equal(secP1.json().nextStartLine, j1.nextStartLine);
+
+  // Out-of-range --start-line fails with lineNotFound
+  const bad = await f.cli('read-label', 'sec-a', '--start-line', '99', '--no-cache', '--json');
+  assert.equal(bad.code, 1);
+  assert.equal(bad.json().error.code, 'lineNotFound');
 });

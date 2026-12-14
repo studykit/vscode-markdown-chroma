@@ -1,44 +1,63 @@
 const globalFooter = `Global options: --root <dir> (default: cwd), --cache-dir <dir>, --no-cache, --strict, --json, --debug, --help`;
 
-export const rootHelp = `Markdown Chroma — saved Markdown/MyST structure and reference index
+export const rootHelp = `Markdown Chroma — saved Markdown/MyST search and retrieval CLI
 
 Usage: markdown-chroma <command> [arguments] [options]
 
-Commands:
-  index                     Create/update the disk index and configure exclusions/plugins
-  check                     Check broken links, anchors, and MyST references
-  diagnostics [file]        Summarize index warnings and errors
-  watch                     Keep the index updated on file changes (watch --help)
-  mcp                       Serve MCP over stdio or HTTP (mcp --help)
-  notes                     List indexed files and titles
-  search                    Filter notes by tags and frontmatter properties
-  search-text <pattern>     Search saved Markdown lines and map matches to heading paths
-  backlinks [file[#anchor]]  List incoming references to a document, anchor, label, or term
-  sections <file>           List a document's section outline
-  read-section [file]       Read one section by title, heading path, ID, label (file optional), or line
-  read-label <label>        Read a MyST (label)= section or labeled content block (file optional)
-  read-lines <file>         Read exact saved source lines without refreshing the index
-  read-frontmatter <file>   Read original YAML frontmatter
-  expand-directive <file>   Expand one directive or embed at an observed line
-  tables [file]             List tables across the root or one file
-  images [file]             List image occurrences across the root or one file
-  glossaries [file]         List glossary directives across the root or one file
-  terms [file]              List term definitions across the root or one file
-  read-term                 Read term definitions by name or global ID
-  read-glossary             Read whole glossaries by owning heading or global ID
-  read                      Batch-read sections, labels, terms, or glossaries
+Search & Read (use --json when you need owning file paths, headingPath, or line ranges):
+  read --select '<JSON>' [--max-chars <n>]
+      Batch sections, MyST labels (sections or blocks), and terms in ONE call (merges overlaps;
+      default --max-chars 12000; sections return own body unless "includeChildren":true):
+      '[{"kind":"label","label":"<l>"},{"kind":"term","name":"<n>"},{"kind":"section","file":"<f>","title":"<t>"}]'
+  read-label <label> [--file <f>] [--owning-section] [--no-children] [--max-chars <n>] [--start-line <n>]
+      Read any MyST (label)= section or block (file optional; paginate large targets via --max-chars 8000 + --start-line)
+  read-section [file] (--title <t> | --heading-path '<JSON>' | --label <l> | --id <id> | --line <n>) [--no-children] [--max-chars <n>] [--start-line <n>]
+      Read one section (includes children by default; file optional with --label; supports pagination)
+  read-term <name...> [--file <f>]
+      Read term definitions by English/Korean/alias/former name (or --id <global-id>...)
+  backlinks (--label <l> | --term <name-or-id> | <file[#anchor]>) [--anchor <a>]
+      List incoming references (file optional with --label, --anchor, or --term; --json for structured list)
+  sections <file>                 List a document's heading outline (--json for title tree)
+  search-text <pattern> [file]    Search lines grouped by headingPath [--regex] [--include-content]
+  notes [--unresolved]            List indexed files and titles
+  search                          Filter notes [--tag <t>...] [--where '<JSON>'] [--has-property <p>...]
+  terms [file]                    List term definitions [--name <n>] [--glossary <id>] [--reviewed true|false]
+  read-lines <file> --start <n> [--end <n>]   Read exact saved lines (default 20 lines; pass --end for larger ranges)
+  read-frontmatter <file>         Read YAML frontmatter | read-glossary <file> --title <t>
+  tables [file] | images [file] | glossaries [file] | expand-directive <file> --line <n>
 
+Tips: Batch small reads via "read --select" (default 12000 chars). If a large target is omitted or >10 KB,
+paginate with "read-label <l> --max-chars 8000 --start-line <nextStartLine>" (or read its returned file/lines directly).
 ${globalFooter}
-Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or the OS user cache directory (not the project root).
-MCP-style command aliases (e.g. list-notes, search_text, read-terms, get-backlinks) are also accepted.
-Output: readable text by default; --json for concise JSON; --debug for full records.
+Output: readable text by default; --json for concise JSON (recommended for structured file/anchor metadata); --debug for full records.
+
+Project setup, indexing, link checking, watch & MCP server:
+  Run "markdown-chroma --setup-help" (index, check, diagnostics, watch, mcp, .chromaignore, chroma.index.yml).
+More help: "markdown-chroma <command> --help" | "markdown-chroma --tutorial" | "markdown-chroma --plugin-tutorial"
+`;
+
+export const setupHelp = `Markdown Chroma — Project Setup, Indexing, Validation & Server
+
+Commands for configuring and maintaining a repository index:
+  index [--rebuild]         Create/update the disk index (see "markdown-chroma index --help" for config)
+  check [options]           Check broken links, anchors, {ref}/{term}, citations, and opt-in validators
+                              [--checks file,anchor,term,citation] [--include <glob>...] [--exclude <glob>...]
+                              [--exclude-outgoing <glob>...] [--ignore-anchor <regex>...]
+                              [--allow-validators] [--validator <id>...]
+  diagnostics [file]        Summarize index warnings and errors [--code <code>]
+  watch                     Keep the index updated on file changes (see "markdown-chroma watch --help")
+  mcp                       Serve MCP over stdio or HTTP (see "markdown-chroma mcp --help")
+
+Project root config files (optional):
+  .chromaignore      Standard .gitignore patterns relative to --root (symlinks and cache are always excluded)
+  chroma.index.yml   YAML config (version: 1) for folder glossaries, plugin ignore/term-def options, check rules, and validators
+
+Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or the OS user cache directory (never written inside the project root).
 Exit codes: 0 ok (query commands allow unrelated warnings unless --strict), 1 error or --strict issue, 2 invalid arguments.
 Requires Node >=20. Source/config/bibliography limit: 2 MiB per file.
 
-Run "markdown-chroma --tutorial" for an agent workflow guide.
-Run "markdown-chroma --plugin-tutorial" for authoring and using MyST plugins.
-Run "markdown-chroma <command> --help" for command options and examples.
-See "markdown-chroma index --help" for .chromaignore and chroma.index.yml.
+${globalFooter}
+Details: "markdown-chroma <command> --help" | "markdown-chroma --tutorial" | "markdown-chroma --plugin-tutorial"
 `;
 
 const commandHelp: Record<string, string> = {
@@ -245,6 +264,8 @@ Options:
   --label <label>          Explicit MyST label attached to the section (file optional)
   --line <n>               1-based line number observed in grep/rg output
   --no-children            Return only the section's own body without child subsections
+  --max-chars <n>          Paginate output at line boundaries within <n> Unicode characters (returns nextStartLine)
+  --start-line <n>         1-based starting line inside the section to resume a paginated read
   --source-hash <hash>     Verify saved file hash (from --debug) before reading
 
 ${globalFooter}
@@ -268,6 +289,8 @@ Options:
   --file <file>          Narrow lookup to one root-relative file
   --owning-section       Return the owning section instead of just the labeled content block
   --no-children          When reading a section (or with --owning-section), return only its own body
+  --max-chars <n>        Paginate output at line boundaries within <n> Unicode characters (returns nextStartLine)
+  --start-line <n>       1-based starting line inside the target to resume a paginated read
   --source-hash <hash>   Verify saved file hash before reading
 
 ${globalFooter}

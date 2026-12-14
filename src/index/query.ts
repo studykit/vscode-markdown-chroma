@@ -24,6 +24,10 @@ const scope = { file: file.optional() };
 const sectionScope = z.strictObject({ ...scope, section: text.optional() }).refine(value => !value.section || !!value.file, 'section requires file');
 const sectionFields = { file: file.optional(), title: text.optional(), headingPath: z.array(text).min(1).optional(), id: text.optional(),
   label: text.optional(), line: z.number().int().min(1).max(1000000).optional(), includeChildren: z.boolean().optional(), sourceHash: text.optional() };
+const paginationFields = {
+  startLine: z.number().int().min(1).max(1000000).optional(),
+  maxChars: z.number().int().min(1).max(200000).optional(),
+};
 const oneSection = (v: { title?: string; headingPath?: string[]; id?: string; label?: string; line?: number }) =>
   [v.title, v.headingPath, v.id, v.label, v.line].filter(value => value !== undefined).length === 1;
 const fileOrLabel = (v: { file?: string; label?: string }) => !!v.file || v.label !== undefined;
@@ -63,8 +67,8 @@ export const querySchemas = {
     .refine(value => !(value.anchor && value.label), 'Specify at most one of --anchor or --label')
     .refine(value => !!value.file || !(value.term && (value.anchor || value.label)), 'Specify either --term or --label/--anchor when file is omitted'),
   sections: z.strictObject({ file }),
-  'read-section': z.strictObject(sectionFields).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line').refine(fileOrLabel, 'file is required unless selecting by label'),
-  'read-label': z.strictObject({ label: text, ...scope, owningSection: z.boolean().optional(), includeChildren: z.boolean().optional(), sourceHash: text.optional() }),
+  'read-section': z.strictObject({ ...sectionFields, ...paginationFields }).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line').refine(fileOrLabel, 'file is required unless selecting by label'),
+  'read-label': z.strictObject({ label: text, ...scope, owningSection: z.boolean().optional(), includeChildren: z.boolean().optional(), ...paginationFields, sourceHash: text.optional() }),
   'read-lines': z.strictObject({ file, startLine: z.number().int().min(1).max(1000000), endLine: z.number().int().min(1).max(1000000).optional(), sourceHash: text.optional() })
     .refine(value => value.endLine === undefined || value.endLine >= value.startLine, 'endLine must be at or after startLine'),
   'read-frontmatter': z.strictObject({ file, sourceHash: text.optional() }),
@@ -303,9 +307,16 @@ function executeDocumentQuery(index: MarkdownIndex, document: DocumentIndex, dia
       const section = args.line === undefined
         ? index.section(document, args.id, args.label, args.title, args.headingPath) : index.sectionAtLine(document, args.line);
       const includeChildren = args.includeChildren !== false;
-      const endLine = includeChildren ? section.endLine : section.ownEndLine;
-      const content = index.read({ ...section, file: document.file, sourceHash: document.sourceHash }, args.sourceHash, endLine, singleFileMode);
-      return envelope({ file: document.file, section, targetKind: 'section' as const, headingPath: section.headingPath, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+      const fullEndLine = includeChildren ? section.endLine : section.ownEndLine;
+      const page = index.readPaginated({ ...section, file: document.file, sourceHash: document.sourceHash }, {
+        sourceHash: args.sourceHash, endLine: fullEndLine, singleFile: singleFileMode, startLine: args.startLine, maxChars: args.maxChars,
+      });
+      return envelope({
+        file: document.file, section, targetKind: 'section' as const, headingPath: section.headingPath,
+        sourceHash: document.sourceHash, startLine: page.startLine, endLine: page.endLine,
+        ...(page.truncated ? { truncated: true, nextStartLine: page.nextStartLine, totalEndLine: page.totalEndLine } : {}),
+        includeChildren, content: page.content,
+      });
     }
     case 'read-label': {
       const args = query.arguments;
@@ -504,9 +515,16 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
       }
       const section = resolved.section;
       const includeChildren = args.includeChildren !== false;
-      const endLine = includeChildren ? section.endLine : section.ownEndLine;
-      const content = index.read({ ...section, file: resolved.document.file, sourceHash: resolved.document.sourceHash }, args.sourceHash, endLine, false);
-      return envelope({ file: resolved.document.file, label: resolved.target.label, targetKind: 'section' as const, headingPath: section.headingPath, section, sourceHash: resolved.document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+      const fullEndLine = includeChildren ? section.endLine : section.ownEndLine;
+      const page = index.readPaginated({ ...section, file: resolved.document.file, sourceHash: resolved.document.sourceHash }, {
+        sourceHash: args.sourceHash, endLine: fullEndLine, singleFile: false, startLine: args.startLine, maxChars: args.maxChars,
+      });
+      return envelope({
+        file: resolved.document.file, label: resolved.target.label, targetKind: 'section' as const, headingPath: section.headingPath,
+        section, sourceHash: resolved.document.sourceHash, startLine: page.startLine, endLine: page.endLine,
+        ...(page.truncated ? { truncated: true, nextStartLine: page.nextStartLine, totalEndLine: page.totalEndLine } : {}),
+        includeChildren, content: page.content,
+      });
     }
     case 'read-label': {
       const args = query.arguments;
@@ -619,20 +637,23 @@ function buildLabelReadResult<E extends <T extends object>(result: T, complete?:
   const useSection = target.kind === 'section' || !!args.owningSection;
   const includeChildren = args.includeChildren !== false;
   const startLine = useSection && section ? section.startLine : target.startLine;
-  const endLine = useSection && section ? (includeChildren ? section.endLine : section.ownEndLine) : target.endLine;
-  const content = index.read({ file: document.file, sourceHash: document.sourceHash, startLine, endLine }, args.sourceHash, endLine, singleFileMode);
+  const fullEndLine = useSection && section ? (includeChildren ? section.endLine : section.ownEndLine) : target.endLine;
+  const page = index.readPaginated({ file: document.file, sourceHash: document.sourceHash, startLine, endLine: fullEndLine }, {
+    sourceHash: args.sourceHash, endLine: fullEndLine, singleFile: singleFileMode, startLine: args.startLine, maxChars: args.maxChars,
+  });
   return envelope({
     file: document.file,
     label: target.label,
     targetKind: target.kind,
-    startLine,
-    endLine,
+    startLine: page.startLine,
+    endLine: page.endLine,
+    ...(page.truncated ? { truncated: true, nextStartLine: page.nextStartLine, totalEndLine: page.totalEndLine } : {}),
     headingPath: section?.headingPath ?? [],
     sectionId: section?.id ?? null,
     ...(target.kind === 'section' && section ? { title: section.title } : {}),
     ...(args.owningSection ? { owningSection: true } : {}),
     ...(useSection ? { includeChildren } : {}),
     sourceHash: document.sourceHash,
-    content,
+    content: page.content,
   });
 }

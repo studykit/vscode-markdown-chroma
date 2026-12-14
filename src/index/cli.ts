@@ -2,7 +2,7 @@ import { CHECK_KINDS } from '../folder-glossary';
 import { IndexService, errorRecord, type IndexQuery, type QueryCommand } from './query';
 import { IndexError, SCHEMA_VERSION } from './types';
 import { formatCliResult, formatCliError, presentResult, presentError, retrievalStatus } from './presentation';
-import { formatHelp, pluginTutorialText, tutorialText } from './cli-help';
+import { formatHelp, pluginTutorialText, setupHelp, tutorialText } from './cli-help';
 
 const commands: Record<string, string[]> = {
   'expand-directive': ['line', 'max-depth', 'max-chars', 'source-hash', 'allow-project-plugins'],
@@ -11,8 +11,8 @@ const commands: Record<string, string[]> = {
   search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
   'read-lines': ['start', 'end', 'source-hash'],
-  backlinks: ['term', 'anchor', 'label'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
-  'read-label': ['file', 'label', 'owning-section', 'no-children', 'source-hash'],
+  backlinks: ['term', 'anchor', 'label'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'start-line', 'max-chars', 'source-hash'],
+  'read-label': ['file', 'label', 'owning-section', 'no-children', 'start-line', 'max-chars', 'source-hash'],
   tables: ['section'], images: ['section'], glossaries: [], terms: ['glossary', 'name', 'reviewed'],
   'read-term': ['id', 'file', 'source-hash'], 'read-glossary': ['id', 'title', 'heading-path'], read: ['id', 'select', 'max-chars'],
 };
@@ -43,9 +43,11 @@ interface Arguments { command: string; positional: string[]; values: Map<string,
 function parseArguments(argv: string[]): Arguments {
   const end = argv.indexOf('--'), options = end < 0 ? argv : argv.slice(0, end);
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') return { command: 'help', positional: [], values: new Map() };
+  if (argv[0] === '--setup-help' || argv[0] === 'setup-help') return { command: 'setup-help', positional: [], values: new Map() };
   if (argv[0] === '--tutorial' || argv[0] === 'tutorial') return { command: 'tutorial', positional: [], values: new Map() };
   if (argv[0] === '--plugin-tutorial' || argv[0] === 'plugin-tutorial') return { command: 'plugin-tutorial', positional: [], values: new Map() };
   if (argv[0] === 'help') {
+    if (argv[1] === 'setup') return { command: 'setup-help', positional: [], values: new Map() };
     const target = argv[1] ? resolveCommand(argv[1]) : undefined;
     return { command: 'help', positional: target && commands[target] ? [target] : [], values: new Map() };
   }
@@ -112,6 +114,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
   try {
     parsed = parseArguments(argv);
     if (parsed.command === 'help') { io.stdout(formatHelp(parsed.positional[0])); return 0; }
+    if (parsed.command === 'setup-help') { io.stdout(setupHelp); return 0; }
     if (parsed.command === 'tutorial') { io.stdout(tutorialText); return 0; }
     if (parsed.command === 'plugin-tutorial') { io.stdout(pluginTutorialText); return 0; }
     const { command, positional, values } = parsed;
@@ -123,7 +126,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       if (!where || Array.isArray(where) || typeof where !== 'object' || Object.values(where).some(v => v !== null && !['string', 'number', 'boolean'].includes(typeof v))) throw new IndexError('invalidArguments', '--where values must be strings, numbers, booleans or null.');
     }
     const queryArguments: Record<string, unknown> = {};
-    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent', 'owning-section': 'owningSection' };
+    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', 'start-line': 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent', 'owning-section': 'owningSection' };
     for (const [name, list] of values) {
       if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', 'where', 'no-children', 'allow-project-plugins', 'allow-validators'].includes(name)) continue;
       const key = name === 'id' ? (command === 'read-section' ? 'id' : 'ids') : mapping[name] ?? name;
@@ -139,7 +142,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       } else if (name === 'heading-path' || name === 'select') {
         try { queryArguments[key] = JSON.parse(list[0]); }
         catch { throw new IndexError('invalidArguments', `--${name} must be a JSON array.`); }
-      } else if (['line', 'start', 'end', 'max-chars', 'max-depth', 'limit'].includes(name)) {
+      } else if (['line', 'start', 'start-line', 'end', 'max-chars', 'max-depth', 'limit'].includes(name)) {
         if (!/^\d+$/.test(list[0])) throw new IndexError('invalidArguments', `--${name} requires an integer.`);
         queryArguments[key] = Number(list[0]);
       } else if (name === 'reviewed') {

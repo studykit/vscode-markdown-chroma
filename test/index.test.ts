@@ -525,9 +525,18 @@ test('CLI supports progressive per-command --help output', async () => {
   const root = await run('--help');
   assert.equal(root.code, 0); assert.equal(root.stderr, '');
   assert.match(root.stdout, /markdown-chroma <command> --help/);
+  assert.match(root.stdout, /markdown-chroma --setup-help/);
   assert.match(root.stdout, /markdown-chroma --tutorial/);
   assert.match(root.stdout, /markdown-chroma --plugin-tutorial/);
+  assert.match(root.stdout, /read --select/);
+  assert.match(root.stdout, /backlinks \(--label/);
   assert.doesNotMatch(root.stdout, /definitionHeading:/);
+  const setupHelpFlag = await run('--setup-help');
+  const setupHelpCmd = await run('help', 'setup');
+  assert.equal(setupHelpFlag.code, 0); assert.equal(setupHelpFlag.stderr, '');
+  assert.equal(setupHelpFlag.stdout, setupHelpCmd.stdout);
+  assert.match(setupHelpFlag.stdout, /chroma\.index\.yml/);
+  assert.match(setupHelpFlag.stdout, /--allow-validators/);
   const tutorialFlag = await run('--tutorial');
   const tutorialCmd = await run('tutorial');
   assert.equal(tutorialFlag.code, 0); assert.equal(tutorialFlag.stderr, '');

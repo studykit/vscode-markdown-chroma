@@ -145,8 +145,8 @@ File arguments are exact paths relative to the server root. Optional arguments m
 | `search_text` | **`pattern`**, `file`, `regex`, `caseSensitive`, `includeContent`, `limit`, `maxChars` | Search saved source lines grouped by owning heading path, with optional budgeted section bodies |
 | `get_backlinks` | `file`, `anchor`, `label`, `term` | Incoming references to a document, anchor, MyST label (section or content block), or term; omit `file` with `term`, `label`, or `anchor` for global lookup |
 | `list_sections` | **`file`** | A tree of section titles |
-| `read_section` | `file`, **one of `title`, `headingPath`, `id`, `label`, or `line`**, `includeChildren`, `sourceHash` | Original Markdown, including child sections by default; `file` is optional when selecting by `label` |
-| `read_label` | **`label`**, `file`, `owningSection`, `includeChildren`, `sourceHash` | Original Markdown, line range, `targetKind`, and owning `headingPath` for a MyST `(label)=` section or labeled content block |
+| `read_section` | `file`, **one of `title`, `headingPath`, `id`, `label`, or `line`**, `includeChildren`, `maxChars`, `startLine`, `sourceHash` | Original Markdown, including child sections by default; `file` is optional when selecting by `label`; optional `maxChars`/`startLine` pagination |
+| `read_label` | **`label`**, `file`, `owningSection`, `includeChildren`, `maxChars`, `startLine`, `sourceHash` | Original Markdown, line range, `targetKind`, and owning `headingPath` for a MyST `(label)=` section or labeled content block; optional `maxChars`/`startLine` pagination |
 | `read_lines` | **`file`**, **`startLine`**, `endLine`, `sourceHash` | Exact source range; default 20 lines, clamped at EOF; no index refresh |
 | `read_frontmatter` | **`file`**, `sourceHash` | Original YAML including delimiters; empty content when absent |
 | `list_tables` | `file`, `section` | Captions, headers, and owning heading paths |

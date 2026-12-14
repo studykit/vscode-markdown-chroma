@@ -513,6 +513,44 @@ export class MarkdownIndex {
     const source = this.savedSource(item, sourceHash, singleFile);
     return extract(source, item.startLine, endLine);
   }
+  readPaginated(
+    item: Pick<ContentItem, 'file' | 'sourceHash' | 'startLine' | 'endLine'>,
+    options: { sourceHash?: string; endLine?: number; singleFile?: boolean; startLine?: number; maxChars?: number } = {},
+  ): { startLine: number; endLine: number; content: string; truncated: boolean; nextStartLine?: number; totalEndLine: number } {
+    const rangeStart = item.startLine;
+    const rangeEnd = options.endLine ?? item.endLine;
+    const effectiveStart = options.startLine ?? rangeStart;
+    if (effectiveStart < rangeStart || effectiveStart > rangeEnd) {
+      throw new IndexError('lineNotFound', `startLine ${effectiveStart} is outside the target range (${rangeStart}–${rangeEnd}) in ${item.file}.`);
+    }
+    const source = this.savedSource(item, options.sourceHash, options.singleFile);
+    if (options.maxChars === undefined) {
+      return { startLine: effectiveStart, endLine: rangeEnd, content: extract(source, effectiveStart, rangeEnd), truncated: false, totalEndLine: rangeEnd };
+    }
+    const offsets = [0];
+    for (let i = 0; i < source.length; i++) if (source[i] === '\n') offsets.push(i + 1);
+    let curEnd = effectiveStart;
+    let used = 0;
+    for (let line = effectiveStart; line <= rangeEnd; line++) {
+      const piece = source.slice(offsets[line - 1] ?? source.length, offsets[line] ?? source.length);
+      let pieceChars = 0;
+      for (const _ch of piece) pieceChars++;
+      if (line > effectiveStart && used + pieceChars > options.maxChars) break;
+      used += pieceChars;
+      curEnd = line;
+      if (used >= options.maxChars) break;
+    }
+    const content = extract(source, effectiveStart, curEnd);
+    const truncated = curEnd < rangeEnd;
+    return {
+      startLine: effectiveStart,
+      endLine: curEnd,
+      content,
+      truncated,
+      ...(truncated ? { nextStartLine: curEnd + 1 } : {}),
+      totalEndLine: rangeEnd,
+    };
+  }
   private savedSource(item: { file: string; sourceHash: string }, sourceHash?: string, singleFile = false): string {
     const source = singleFile ? this.readSourceFile(item.file) : this.readFile(item.file);
     if (hash(source) !== item.sourceHash || (sourceHash && sourceHash !== item.sourceHash)) throw new IndexError('documentChanged', `Document changed; list its items again: ${item.file}`);

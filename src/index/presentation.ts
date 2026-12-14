@@ -168,7 +168,13 @@ export function formatCliResult(result: QueryResult): string {
     }).join('');
   }
   if ('sections' in result) return result.sections.map(section => `${'  '.repeat(Math.max(0, section.headingPath.length - 1))}${section.id === 'preamble' ? '[preamble]' : display(section.title)}\n`).join('');
-  if ('content' in result) return result.content;
+  if ('content' in result) {
+    if ('truncated' in result && result.truncated && 'nextStartLine' in result && result.nextStartLine !== undefined) {
+      const total = 'totalEndLine' in result ? result.totalEndLine : result.endLine;
+      return `${result.content}\n<!-- truncated at line ${result.endLine}/${total}; continue with --start-line ${result.nextStartLine} -->\n`;
+    }
+    return result.content;
+  }
   if ('backlinks' in result) return list(result.backlinks.map(link => `${cliLocation(link)}: ${display(link.raw)} (${link.kind})`), 'No backlinks found.');
   if ('tables' in result) return list(result.tables.map(table => `${cliLocation(table)}: ${[
     ...(table.caption ? [display(table.caption)] : []), ...(table.headers.length ? [`headers: ${table.headers.map(display).join(' | ')}`] : []),
@@ -271,6 +277,10 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   else if ('sections' in result) data = { file: result.file, sections: sectionOutline(result.sections) };
   else if ('expansion' in result) data = { file: result.file, line: result.line, directive: result.directive, content: result.content, sources: result.sources };
   else if ('content' in result) {
+    const paginated = 'truncated' in result && result.truncated;
+    const paginationFields = paginated && 'nextStartLine' in result
+      ? { truncated: true, nextStartLine: result.nextStartLine, totalEndLine: 'totalEndLine' in result ? result.totalEndLine : result.endLine }
+      : {};
     if (query?.command === 'read-label' || (query?.command === 'read-section' && !query.arguments.file)) {
       data = {
         file: result.file,
@@ -278,10 +288,13 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
         ...('targetKind' in result && result.targetKind ? { targetKind: result.targetKind } : {}),
         startLine: result.startLine,
         endLine: result.endLine,
+        ...paginationFields,
         headingPath: 'headingPath' in result ? result.headingPath : [],
         ...('title' in result && result.title ? { title: result.title } : {}),
         content: result.content,
       };
+    } else if (paginated) {
+      data = { file: result.file, startLine: result.startLine, endLine: result.endLine, ...paginationFields, content: result.content };
     } else {
       data = { file: result.file, content: result.content };
     }

@@ -102,7 +102,7 @@ markdown-chroma read-label para-rule --file a.md --root ./notes --json
 markdown-chroma read-label para-rule --owning-section --no-children --root ./notes
 ```
 
-`read-label` resolves explicit `(label)=` targets before implicit heading labels, returns the exact labeled block's saved source and line range plus owning `headingPath` (or the enclosing section with `--owning-section`), and reports structured ambiguity candidates when multiple files define the same label.
+`read-label` resolves explicit `(label)=` targets before implicit heading labels, returns the exact labeled block's saved source and line range plus owning `headingPath` (or the enclosing section with `--owning-section`), and reports structured ambiguity candidates when multiple files define the same label. Both `read-label` and `read-section` accept optional `--max-chars <n>` and `--start-line <n>` to paginate large sections cleanly at line boundaries without shell truncation (returning `truncated: true`, `nextStartLine`, and `totalEndLine` when more lines remain).
 
 Section reads include child sections by default. Add `--no-children` for the selected section's own body. Reads return the original Markdown; add `--json` to receive the file and `content` as retrieval JSON.
 
