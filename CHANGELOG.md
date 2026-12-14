@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.14
+
+- Fix inline source positions, raw column mapping, owning `sectionId`/`headingPath`, and `text`/`raw` snippets inside GFM tables (including header cells, pipe-less tables, nested tables in blockquotes/lists/admonitions/`:::{table}`, escaped pipes `\|`, multibyte text, and repeated roles/links across cells), bumping `PARSER_VERSION` to `chroma-index@12` so stale caches refresh automatically.
+
 ## 0.2.13
 
 - Support global (file-optional) MyST `(label)=` lookup in `read-section --label <label>`, `read --select`, `backlinks --label <label>` / `--anchor <label>`, `IndexService`, and MCP (`read_section`, `read_items`, `get_backlinks`) using explicit-before-implicit precedence with structured `ambiguousLabel` candidates.
