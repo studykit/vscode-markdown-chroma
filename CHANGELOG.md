@@ -1,14 +1,11 @@
 # Changelog
 
-## 0.2.14
-
-- Reorganize `markdown-chroma --help` into a concise search/retrieval cheat sheet (including `read --select`, `read-label`, `read-section`, `read-term`, and `backlinks` flags/examples) and move project configuration, indexing, `check`, `diagnostics`, `watch`, and `mcp` documentation to `markdown-chroma --setup-help` (`help setup`).
-- Add optional line-boundary pagination (`--max-chars <n>` and `--start-line <n>`, returning `truncated`, `nextStartLine`, and `totalEndLine`) to `read-label` and `read-section` across CLI, `IndexService`, and MCP (`read_label`, `read_section`).
-
 ## 0.2.13
 
 - Support global (file-optional) MyST `(label)=` lookup in `read-section --label <label>`, `read --select`, `backlinks --label <label>` / `--anchor <label>`, `IndexService`, and MCP (`read_section`, `read_items`, `get_backlinks`) using explicit-before-implicit precedence with structured `ambiguousLabel` candidates.
 - Add `markdown-chroma read-label` / MCP `read_label` and `{"kind":"label"}` batch selections to read non-section labeled content blocks (paragraphs, list items, admonitions/directives, tables, figures, code blocks) with exact line ranges, `targetKind`, owning `headingPath`, and optional `--owning-section` (`owningSection: true`).
+- Add optional line-boundary pagination (`--max-chars <n>` and `--start-line <n>`, returning `truncated`, `nextStartLine`, and `totalEndLine`) to `read-label` and `read-section` across CLI, `IndexService`, and MCP (`read_label`, `read_section`).
+- Reorganize `markdown-chroma --help` into a concise search/retrieval cheat sheet and move project configuration, indexing, `check`, `diagnostics`, `watch`, and `mcp` documentation to `markdown-chroma --setup-help` (`help setup`).
 - Fix anchor-filtered `backlinks` matching for non-section labeled content blocks (`{ref}`, `[](#label)`, `@label`, `#label`) and fix `backlinks --json` `text` span tracking for wrapped, prefixed, and multibyte/Unicode lines (bumping `PARSER_VERSION` to `chroma-index@11`).
 
 ## 0.2.12
