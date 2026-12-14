@@ -17,18 +17,32 @@ export function trackSourcePositions(md: MarkdownIt, source: string): void {
     }
     return false;
   });
-  md.core.ruler.after('inline', 'chroma_positions', (state: any) => {
+  md.core.ruler.push('chroma_positions', (state: any) => {
+    const lineCol = (inlineSource: string, baseLine: number, offset: number) => {
+      const before = inlineSource.slice(0, offset);
+      const relativeLine = before.split('\n').length - 1;
+      const line = baseLine + relativeLine;
+      const column = before.length - (before.lastIndexOf('\n') + 1);
+      const inlineLine = inlineSource.split('\n')[relativeLine] ?? '';
+      const sourceLine = (sourceLines[line] ?? '').replace(/\r$/, '');
+      const indent = inlineLine ? Math.max(0, sourceLine.indexOf(inlineLine)) : 0;
+      return { line, col: indent + column };
+    };
     for (const token of state.tokens) {
       if (token.type !== 'inline' || !token.map) continue;
       for (const child of token.children ?? []) {
-        if (child.meta?.chromaOffset === undefined) continue;
-        const before = child.meta.chromaSource.slice(0, child.meta.chromaOffset);
-        const relativeLine = before.split('\n').length - 1;
-        const line = token.map[0] + relativeLine;
-        const column = before.length - (before.lastIndexOf('\n') + 1);
-        const inlineLine = child.meta.chromaSource.split('\n')[relativeLine];
-        const indent = Math.max(0, (sourceLines[line] ?? '').indexOf(inlineLine));
-        child.map = [line, line + 1]; child.col = [indent + column, indent + column];
+        if (child.meta?.chromaOffset !== undefined) {
+          const start = lineCol(child.meta.chromaSource, token.map[0], child.meta.chromaOffset);
+          child.map = [start.line, start.line + 1]; child.col = [start.col, start.col];
+          continue;
+        }
+        if ((child.type === 'parsed_role_open' || child.type === 'cite') && Array.isArray(child.col) && child.col.length === 2) {
+          const [startOffset, endOffset] = child.col as [number, number];
+          const start = lineCol(token.content, token.map[0], startOffset);
+          const end = lineCol(token.content, token.map[0], endOffset);
+          child.map = [start.line, end.line + 1];
+          child.col = [start.col, end.col];
+        }
       }
     }
   });

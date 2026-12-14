@@ -16,13 +16,47 @@ export function readBatch(index: MarkdownIndex, selections: ReadSelection[], max
     try {
       let item: Selected;
       if (selector.kind === 'section') {
-        const document = index.document(selector.file);
-        const section = selector.line === undefined
-          ? index.section(document, selector.id, selector.label, selector.title, selector.headingPath)
-          : index.sectionAtLine(document, selector.line);
-        item = { info: { kind: 'section', file: document.file, title: section.title, headingPath: section.headingPath },
-          startLine: section.startLine, endLine: selector.includeChildren ? section.endLine : section.ownEndLine,
-          sourceHash: document.sourceHash, order };
+        if (selector.file) {
+          const document = index.document(selector.file);
+          const section = selector.line === undefined
+            ? index.section(document, selector.id, selector.label, selector.title, selector.headingPath)
+            : index.sectionAtLine(document, selector.line);
+          item = { info: { kind: 'section', file: document.file, title: section.title, headingPath: section.headingPath },
+            startLine: section.startLine, endLine: selector.includeChildren ? section.endLine : section.ownEndLine,
+            sourceHash: document.sourceHash, order };
+        } else {
+          const resolved = index.resolveLabel(selector.label!);
+          if (resolved.target.kind !== 'section' || !resolved.section) {
+            throw new IndexError('notASection', 'This label selects a content block. Use kind "label" to read it.', [{
+              file: resolved.document.file, label: resolved.target.label, kind: resolved.target.kind, line: resolved.target.startLine,
+              ...(resolved.section?.headingPath.length ? { headingPath: resolved.section.headingPath } : {}),
+            }]);
+          }
+          item = { info: { kind: 'section', file: resolved.document.file, title: resolved.section.title, headingPath: resolved.section.headingPath },
+            startLine: resolved.section.startLine, endLine: selector.includeChildren ? resolved.section.endLine : resolved.section.ownEndLine,
+            sourceHash: resolved.document.sourceHash, order };
+        }
+      } else if (selector.kind === 'label') {
+        const doc = selector.file ? index.document(selector.file) : undefined;
+        const resolved = index.resolveLabel(selector.label, doc);
+        const useSection = resolved.target.kind === 'section' || !!selector.owningSection;
+        const startLine = useSection && resolved.section ? resolved.section.startLine : resolved.target.startLine;
+        const endLine = useSection && resolved.section
+          ? (selector.includeChildren ? resolved.section.endLine : resolved.section.ownEndLine)
+          : resolved.target.endLine;
+        item = {
+          info: {
+            kind: 'label',
+            file: resolved.document.file,
+            label: resolved.target.label,
+            targetKind: resolved.target.kind,
+            headingPath: resolved.section?.headingPath ?? [],
+          },
+          startLine,
+          endLine,
+          sourceHash: resolved.document.sourceHash,
+          order,
+        };
       } else {
         const file = selector.file ? index.document(selector.file).file : undefined;
         const matches = index.data.documents.flatMap(d => d.terms)

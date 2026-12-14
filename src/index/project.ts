@@ -16,7 +16,7 @@ import { isExcludedIndexPath } from './paths';
 import { loadPathRules, PathRules, IGNORE_FILE } from '../ignore-rules';
 import { inspectPlugin, type PluginNames } from './plugins';
 import { FOLDER_GLOSSARY_CONFIG, matchFolderGlossary, parseFolderGlossaryConfig } from '../folder-glossary';
-import { IndexError, PARSER_VERSION, SCHEMA_VERSION, isPartialDiagnostic, type ContentItem, type Diagnostic, type DocumentIndex, type ProjectIndex, type Reference, type Resolution, type Section, type Term } from './types';
+import { IndexError, PARSER_VERSION, SCHEMA_VERSION, isPartialDiagnostic, type ContentItem, type Diagnostic, type DocumentIndex, type ProjectIndex, type Reference, type Resolution, type Section, type Target, type Term } from './types';
 import { matchesTermIdentifier, matchesTermName } from './terms';
 import { ReferenceResolver } from './resolve';
 
@@ -473,6 +473,42 @@ export class MarkdownIndex {
     if (!section) throw new IndexError('notASection', 'This line has no indexed section. Use read-lines for source or read-frontmatter for YAML.');
     return section;
   }
+  resolveLabel(label: string, document?: DocumentIndex): { document: DocumentIndex; target: Target; section: Section | undefined } {
+    const cleaned = label.trim().replace(/^#/, '');
+    const identifier = normalizeLabel(cleaned)?.identifier ?? cleaned;
+    const scope = document ? [document] : this.data.documents;
+    let matches = scope.flatMap(doc =>
+      doc.targets
+        .filter(target => target.kind !== 'obsidian-block' && target.identifier === identifier)
+        .map(target => ({ document: doc, target })),
+    );
+    const explicit = matches.filter(match => !match.target.implicit);
+    matches = explicit.length ? explicit : matches;
+    if (matches.length === 0) {
+      throw new IndexError('labelNotFound', document ? `Label was not found in ${document.file}: ${label}` : `Label was not found: ${label}`);
+    }
+    if (matches.length > 1) {
+      const candidates = matches.map(({ document: doc, target }) => {
+        const owner = target.kind === 'section'
+          ? doc.sections.find(s => s.id === target.id)
+          : doc.sections.filter(s => s.startLine <= target.nodeStartLine && s.endLine >= target.nodeStartLine).at(-1);
+        return {
+          file: doc.file,
+          label: target.label,
+          kind: target.kind,
+          line: target.startLine,
+          ...(owner?.headingPath.length ? { headingPath: owner.headingPath } : {}),
+          ...(target.id ? { id: target.id } : {}),
+        };
+      });
+      throw new IndexError('ambiguousLabel', `Multiple targets define label "${label}". Specify a file to disambiguate.`, candidates);
+    }
+    const { document: ownerDoc, target } = matches[0];
+    const section = target.kind === 'section'
+      ? ownerDoc.sections.find(s => s.id === target.id)
+      : ownerDoc.sections.filter(s => s.startLine <= target.nodeStartLine && s.endLine >= target.nodeStartLine).at(-1);
+    return { document: ownerDoc, target, section };
+  }
   read(item: Pick<ContentItem, 'file' | 'sourceHash' | 'startLine' | 'endLine'>, sourceHash?: string, endLine = item.endLine, singleFile = false): string {
     const source = this.savedSource(item, sourceHash, singleFile);
     return extract(source, item.startLine, endLine);
@@ -600,19 +636,31 @@ export class MarkdownIndex {
       if (!term) throw new IndexError('termNotFound', `Term is not defined in ${document.file}: ${termId}`);
     }
     let anchorTargetIds: Set<string> | undefined;
+    let anchorLabelIdentifiers: Set<string> | undefined;
     let anchorDecoded: string | undefined;
     let anchorNormalized: string | undefined;
     if (anchor !== undefined) {
       anchorDecoded = (() => { try { return decodeURIComponent(anchor); } catch { return anchor; } })();
       anchorNormalized = normalizeLabel(anchorDecoded)?.identifier ?? anchorDecoded;
       anchorTargetIds = new Set<string>();
+      anchorLabelIdentifiers = new Set<string>([anchorNormalized]);
       for (const section of document.sections) {
-        if (section.id === anchorDecoded || key(section.title) === key(anchorDecoded) || section.labels.some(l => (normalizeLabel(l)?.identifier ?? l) === anchorNormalized))
+        if (section.id === anchorDecoded || key(section.title) === key(anchorDecoded) || section.labels.some(l => (normalizeLabel(l)?.identifier ?? l) === anchorNormalized)) {
           anchorTargetIds.add(section.id);
+          for (const l of section.labels) anchorLabelIdentifiers.add(normalizeLabel(l)?.identifier ?? l);
+        }
       }
       for (const target of document.targets) {
         if (target.label === anchorDecoded || target.identifier === anchorNormalized) {
           if (target.id) anchorTargetIds.add(target.id);
+          if (target.kind !== 'obsidian-block') {
+            anchorLabelIdentifiers.add(target.identifier);
+            for (const alias of document.targets) {
+              if (alias.kind === target.kind && alias.nodeStartLine === target.nodeStartLine && alias.kind !== 'obsidian-block') {
+                anchorLabelIdentifiers.add(alias.identifier);
+              }
+            }
+          }
         }
       }
       for (const item of document.terms) {
@@ -626,7 +674,11 @@ export class MarkdownIndex {
         if (ref.resolution.targetId && anchorTargetIds?.has(ref.resolution.targetId)) return true;
         if (ref.fragment !== null) {
           const refFrag = (() => { try { return decodeURIComponent(ref.fragment!); } catch { return ref.fragment!; } })();
-          if (key(refFrag) === key(anchorDecoded!) || (normalizeLabel(refFrag)?.identifier ?? refFrag) === anchorNormalized) return true;
+          const refFragNorm = normalizeLabel(refFrag)?.identifier ?? refFrag;
+          if (key(refFrag) === key(anchorDecoded!) || refFragNorm === anchorNormalized || anchorLabelIdentifiers?.has(refFragNorm)) return true;
+        } else if (ref.kind === 'ref' || ref.kind === 'citation' || ref.kind === 'embed') {
+          const refNorm = normalizeLabel(ref.target)?.identifier ?? ref.target;
+          if (anchorLabelIdentifiers?.has(refNorm)) return true;
         }
         return false;
       }

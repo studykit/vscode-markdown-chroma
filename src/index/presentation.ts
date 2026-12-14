@@ -23,9 +23,11 @@ export function retrievalStatus(result: QueryResult, query?: IndexQuery) {
   if ('expansion' in result) {
     return { complete: result.complete, diagnostics: all, ...split(all), issues: all.map(issue => ({ file: issue.file, message: issue.message })) };
   }
-  const globalTermSelection = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
-    || (query?.command === 'read' && query.arguments.selections?.some(selection => selection.kind === 'term' && !selection.file));
-  const sourceRead = !globalTermSelection && (query?.command === 'read' || query?.command.startsWith('read-'));
+  const globalLookup = (query?.command === 'read-term' && !!query.arguments.names && !query.arguments.file)
+    || (query?.command === 'read-section' && !query.arguments.file)
+    || (query?.command === 'read-label' && !query.arguments.file)
+    || (query?.command === 'read' && query.arguments.selections?.some(selection => !selection.file));
+  const sourceRead = !globalLookup && (query?.command === 'read' || query?.command.startsWith('read-'));
   const files = new Map<string, { startLine: number; endLine: number }[] | undefined>();
   const scopedBatch = query?.command === 'read' && query.arguments.selections?.every(s => !!s.file);
   if (scopedBatch && query?.command === 'read') for (const s of query.arguments.selections!) files.set(posix.normalize(s.file!), undefined);
@@ -195,8 +197,8 @@ export function formatCliResult(result: QueryResult): string {
   }
   if ('budget' in result) return result.items.filter(item => item.status === 'ok').map(item => {
     if (item.status !== 'ok') return '';
-    const name = item.kind === 'section' ? item.headingPath.join(' > ') || item.title : item.name;
-    const covers = item.covers?.map(c => c.kind === 'section' ? c.headingPath.join(' > ') || c.title : c.name);
+    const name = item.kind === 'section' ? item.headingPath.join(' > ') || item.title : item.kind === 'label' ? item.label : item.name;
+    const covers = item.covers?.map(c => c.kind === 'section' ? c.headingPath.join(' > ') || c.title : c.kind === 'label' ? c.label : c.name);
     return `\n<!-- ${item.kind}: ${display(name)} | ${display(item.file)}${covers?.length ? '; also covers: ' + covers.map(display).join(', ') : ''} -->\n${item.content}`;
   }).join('');
   return result.items.filter(item => item.status === 'ok').map(item => {
@@ -222,7 +224,9 @@ const location = (item: { file: string; headingPath: string[] }) => ({ file: ite
   ...(item.headingPath.length ? { headingPath: item.headingPath } : { sectionId: 'preamble' }) });
 const selectionInfo = (item: SelectionInfo) => item.kind === 'section'
   ? { kind: item.kind, file: item.file, title: item.title, headingPath: item.headingPath }
-  : { kind: item.kind, file: item.file, name: item.name, ...(item.reviewed === undefined ? {} : { reviewed: item.reviewed }) };
+  : item.kind === 'label'
+    ? { kind: item.kind, file: item.file, label: item.label, targetKind: item.targetKind, headingPath: item.headingPath }
+    : { kind: item.kind, file: item.file, name: item.name, ...(item.reviewed === undefined ? {} : { reviewed: item.reviewed }) };
 const presentSelection = (selection: ReadSelection) => {
   const { sourceHash: _hash, ...choice } = selection; return choice;
 };
@@ -266,7 +270,22 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   };
   else if ('sections' in result) data = { file: result.file, sections: sectionOutline(result.sections) };
   else if ('expansion' in result) data = { file: result.file, line: result.line, directive: result.directive, content: result.content, sources: result.sources };
-  else if ('content' in result) data = { file: result.file, content: result.content };
+  else if ('content' in result) {
+    if (query?.command === 'read-label' || (query?.command === 'read-section' && !query.arguments.file)) {
+      data = {
+        file: result.file,
+        ...('label' in result && result.label ? { label: result.label } : {}),
+        ...('targetKind' in result && result.targetKind ? { targetKind: result.targetKind } : {}),
+        startLine: result.startLine,
+        endLine: result.endLine,
+        headingPath: 'headingPath' in result ? result.headingPath : [],
+        ...('title' in result && result.title ? { title: result.title } : {}),
+        content: result.content,
+      };
+    } else {
+      data = { file: result.file, content: result.content };
+    }
+  }
   else if ('backlinks' in result) data = { file: result.file,
     ...('anchor' in result && result.anchor !== undefined ? { anchor: result.anchor } : {}),
     backlinks: result.backlinks.map(link => ({ ...location(link), kind: link.kind, text: link.raw })) };
@@ -290,7 +309,9 @@ export function presentResult(result: QueryResult, query?: IndexQuery): Record<s
   })) };
   else if ('budget' in result) data = { items: result.items.map(item => item.status === 'error'
     ? { selector: presentSelection(item.selector), error: presentError(item.error) }
-    : { ...selectionInfo(item), ...(item.covers?.length ? { covers: item.covers.map(selectionInfo) } : {}),
+    : { ...selectionInfo(item),
+      ...(item.kind === 'label' ? { startLine: item.startLine, endLine: item.endLine } : {}),
+      ...(item.covers?.length ? { covers: item.covers.map(selectionInfo) } : {}),
       ...(item.status === 'ok' ? { content: item.content } : { omitted: true, reason: 'budget', requiredChars: item.requiredChars }) }),
     ...(result.items.some(item => item.status === 'omitted') ? { budget: result.budget } : {}) };
   else data = { items: result.items.map(item => item.status === 'error' ? { selector: item.selector, error: presentError(item.error) }

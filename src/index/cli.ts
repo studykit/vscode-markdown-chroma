@@ -11,7 +11,8 @@ const commands: Record<string, string[]> = {
   search: ['tag', 'where', 'has-property', 'exact-tag'],
   'read-frontmatter': ['source-hash'],
   'read-lines': ['start', 'end', 'source-hash'],
-  backlinks: ['term', 'anchor'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
+  backlinks: ['term', 'anchor', 'label'], sections: [], 'read-section': ['id', 'label', 'title', 'heading-path', 'line', 'no-children', 'source-hash'],
+  'read-label': ['file', 'label', 'owning-section', 'no-children', 'source-hash'],
   tables: ['section'], images: ['section'], glossaries: [], terms: ['glossary', 'name', 'reviewed'],
   'read-term': ['id', 'file', 'source-hash'], 'read-glossary': ['id', 'title', 'heading-path'], read: ['id', 'select', 'max-chars'],
 };
@@ -24,6 +25,7 @@ const commandAliases: Record<string, string> = {
   'get-backlinks': 'backlinks', get_backlinks: 'backlinks',
   'list-sections': 'sections', list_sections: 'sections',
   read_section: 'read-section',
+  read_label: 'read-label',
   read_lines: 'read-lines',
   read_frontmatter: 'read-frontmatter',
   'list-tables': 'tables', list_tables: 'tables',
@@ -35,7 +37,7 @@ const commandAliases: Record<string, string> = {
   'read-items': 'read', read_items: 'read',
 };
 const resolveCommand = (name: string) => commandAliases[name] ?? name;
-const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'allow-project-plugins', 'allow-validators', 'regex', 'case-sensitive', 'include-content']);
+const flags = new Set(['help', 'json', 'debug', 'rebuild', 'no-cache', 'strict', 'unresolved', 'exact-tag', 'no-children', 'owning-section', 'allow-project-plugins', 'allow-validators', 'regex', 'case-sensitive', 'include-content']);
 const repeated = new Set(['id', 'tag', 'has-property', 'include', 'exclude', 'exclude-outgoing', 'ignore-anchor', 'checks', 'validator']);
 interface Arguments { command: string; positional: string[]; values: Map<string, string[]> }
 function parseArguments(argv: string[]): Arguments {
@@ -70,18 +72,28 @@ function parseArguments(argv: string[]): Arguments {
     values.set(name, [...(values.get(name) ?? []), value]);
   }
   const has = (name: string) => values.has(name);
-  const oneFile = ['sections', 'read-section', 'read-frontmatter', 'read-lines', 'expand-directive'].includes(command);
-  const optionalFile = ['backlinks', 'diagnostics', 'tables', 'images', 'glossaries', 'terms', 'read-glossary'].includes(command);
+  const oneFile = ['sections', 'read-frontmatter', 'read-lines', 'expand-directive'].includes(command);
+  const optionalFile = ['backlinks', 'diagnostics', 'tables', 'images', 'glossaries', 'terms', 'read-glossary', 'read-section', 'read-label'].includes(command);
   if (command === 'search-text') {
     if (positional.length < 1 || positional.length > 2) throw new IndexError('invalidArguments', 'search-text requires <pattern> and optional [file]. Use --help.');
   } else if ((oneFile && positional.length !== 1) || (optionalFile && positional.length > 1) || (!oneFile && !optionalFile && command !== 'read-term' && positional.length)) {
     throw new IndexError('invalidArguments', `Invalid positional arguments for ${command}. Use --help.`);
   }
   if (command === 'backlinks') {
-    if (!positional.length && !has('term')) throw new IndexError('invalidArguments', 'backlinks requires a <file> or --term <id-or-name>.');
-    if (has('anchor') && !positional.length) throw new IndexError('invalidArguments', '--anchor requires a <file>.');
+    if (!positional.length && !has('term') && !has('anchor') && !has('label')) throw new IndexError('invalidArguments', 'backlinks requires a <file>, --term <id-or-name>, --label <label>, or --anchor <anchor>.');
+    if (has('anchor') && has('label')) throw new IndexError('invalidArguments', 'Specify at most one of --anchor or --label.');
+    if (!positional.length && has('term') && (has('anchor') || has('label'))) throw new IndexError('invalidArguments', 'Specify either --term or --label/--anchor when <file> is omitted.');
   }
-  if (command === 'read-section' && (['id', 'label', 'title', 'heading-path', 'line'].filter(has).length !== 1 || (values.get('id')?.length ?? 0) > 1)) throw new IndexError('invalidArguments', 'read-section requires exactly one --title, --heading-path, --id, --label or --line.');
+  if (command === 'read-section') {
+    if (['id', 'label', 'title', 'heading-path', 'line'].filter(has).length !== 1 || (values.get('id')?.length ?? 0) > 1)
+      throw new IndexError('invalidArguments', 'read-section requires exactly one --title, --heading-path, --id, --label or --line.');
+    if (!positional.length && !has('label'))
+      throw new IndexError('invalidArguments', 'read-section requires a <file> unless selecting by --label.');
+  }
+  if (command === 'read-label') {
+    if (!positional.length && !has('label')) throw new IndexError('invalidArguments', 'read-label requires a <label> or --label <label>.');
+    if (positional.length === 1 && has('label') && has('file')) throw new IndexError('invalidArguments', 'Specify file either positionally or with --file, not both.');
+  }
   if (['tables', 'images'].includes(command) && has('section') && !positional.length) throw new IndexError('invalidArguments', '--section requires a file.');
   if (command === 'read-term' && (has('id') === (positional.length > 0) || (has('id') && has('file')))) throw new IndexError('invalidArguments', 'read-term requires names OR global --id values; --file only applies to names.');
   if (command === 'read-glossary' && (has('id')
@@ -111,7 +123,7 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       if (!where || Array.isArray(where) || typeof where !== 'object' || Object.values(where).some(v => v !== null && !['string', 'number', 'boolean'].includes(typeof v))) throw new IndexError('invalidArguments', '--where values must be strings, numbers, booleans or null.');
     }
     const queryArguments: Record<string, unknown> = {};
-    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent' };
+    const mapping: Record<string, string> = { tag: 'tags', 'has-property': 'hasProperty', 'exact-tag': 'exactTag', 'source-hash': 'sourceHash', 'heading-path': 'headingPath', start: 'startLine', end: 'endLine', select: 'selections', 'max-chars': 'maxChars', 'max-depth': 'maxDepth', 'exclude-outgoing': 'excludeOutgoing', 'ignore-anchor': 'ignoreAnchors', 'case-sensitive': 'caseSensitive', 'include-content': 'includeContent', 'owning-section': 'owningSection' };
     for (const [name, list] of values) {
       if (['root', 'cache-dir', 'no-cache', 'json', 'debug', 'strict', 'where', 'no-children', 'allow-project-plugins', 'allow-validators'].includes(name)) continue;
       const key = name === 'id' ? (command === 'read-section' ? 'id' : 'ids') : mapping[name] ?? name;
@@ -139,7 +151,10 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
     if (has('no-children')) queryArguments.includeChildren = false;
     if (positional.length) {
       if (command === 'read-term') queryArguments.names = positional;
-      else if (command === 'search-text') {
+      else if (command === 'read-label') {
+        if (has('label')) queryArguments.file = positional[0];
+        else queryArguments.label = positional[0];
+      } else if (command === 'search-text') {
         queryArguments.pattern = positional[0];
         if (positional[1]) queryArguments.file = positional[1];
       } else queryArguments.file = positional[0];
@@ -162,12 +177,12 @@ export async function runCli(argv: string[], io: CliIO = defaultIO): Promise<num
       if ('items' in result) for (const item of result.items) if (item.status === 'ok' && 'reviewed' in item && item.reviewed === false)
         io.stderr(`${item.file}: Term definition is unreviewed.\n`);
       if ('budget' in result && 'items' in result) for (const item of result.items) if (item.status === 'omitted')
-        io.stderr(`${item.file}: ${'title' in item ? item.title : item.name}: Omitted within the read budget; needs ${item.requiredChars} characters. Request it separately or increase --max-chars.\n`);
+        io.stderr(`${item.file}: ${'title' in item ? item.title : 'label' in item ? item.label : item.name}: Omitted within the read budget; needs ${item.requiredChars} characters. Request it separately or increase --max-chars.\n`);
       if ('charBudget' in result && 'results' in result) for (const entry of result.results) if (entry.omitted)
         io.stderr(`${entry.file}: ${entry.title}: Omitted within the read budget; needs ${entry.requiredChars} characters. Request it separately or increase --max-chars.\n`);
       io.stdout(formatCliResult(result));
     }
-    const queryCommands = new Set(['notes', 'search', 'search-text', 'backlinks', 'sections', 'read-section', 'read-lines', 'read-frontmatter', 'tables', 'images', 'glossaries', 'terms', 'read-term', 'read-glossary', 'read']);
+    const queryCommands = new Set(['notes', 'search', 'search-text', 'backlinks', 'sections', 'read-section', 'read-label', 'read-lines', 'read-frontmatter', 'tables', 'images', 'glossaries', 'terms', 'read-term', 'read-glossary', 'read']);
     const hasItemFailure = 'items' in result && result.items.some(item => item.status !== 'ok');
     const strictFail = !status.complete || status.diagnostics.length > 0;
     if (command === 'check') {

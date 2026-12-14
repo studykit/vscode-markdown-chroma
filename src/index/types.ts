@@ -1,6 +1,6 @@
 /** Persisted records contain structure and references, never the document body. */
 export const SCHEMA_VERSION = 1;
-export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@10';
+export const PARSER_VERSION = 'myst-parser@1.7.4/chroma-index@11';
 export interface Diagnostic { code: string; message: string; file?: string; line?: number; severity: 'warning' | 'error' }
 export function isPartialDiagnostic(diagnostic: Diagnostic): boolean {
   if (diagnostic.severity === 'error') return true;
@@ -27,10 +27,12 @@ export interface Glossary extends ContentItem { localId: string; name: string | 
 export interface Term extends ContentItem {
   localId: string; identifier: string; name: string; aliases: string[]; ko?: string; formerly?: string[]; reviewed?: boolean; glossaryId: string | null; meta?: Record<string, string>;
 }
-export type ReadSelection = { kind: 'section'; file: string; title?: string; headingPath?: string[]; id?: string;
+export type ReadSelection = { kind: 'section'; file?: string; title?: string; headingPath?: string[]; id?: string;
   label?: string; line?: number; includeChildren?: boolean; sourceHash?: string }
+  | { kind: 'label'; label: string; file?: string; owningSection?: boolean; includeChildren?: boolean; sourceHash?: string }
   | { kind: 'term'; name: string; file?: string; sourceHash?: string };
 export type SelectionInfo = { kind: 'section'; file: string; title: string; headingPath: string[] }
+  | { kind: 'label'; file: string; label: string; targetKind: string; headingPath: string[] }
   | { kind: 'term'; file: string; name: string; reviewed?: boolean };
 export type BatchReadItem = (SelectionInfo & Range & { sourceHash: string; covers?: SelectionInfo[] } &
   ({ status: 'ok'; content: string } | { status: 'omitted'; reason: 'budget'; requiredChars: number }))

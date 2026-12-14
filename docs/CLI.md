@@ -41,10 +41,11 @@ markdown-chroma search --root ./notes --tag project --has-property author
 markdown-chroma search-text "before delegating" --include-content --root ./notes
 markdown-chroma backlinks guide.md --root ./notes
 markdown-chroma backlinks guide.md#setup --root ./notes
+markdown-chroma backlinks --label para-rule --root ./notes
 markdown-chroma backlinks --term AST --root ./notes
 ```
 
-Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property. Unquoted top-level colons in scalar YAML values (such as `description: Foo: bar`) are recovered by default with a non-blocking warning; files with unrecoverable YAML errors are omitted from property matching and reported via `skippedFrontmatterCount` in `search --json` (and on stderr in text mode). `backlinks` accepts `<file#anchor>`, `--anchor`, or `--term <id-or-name>` (when `<file>` is omitted with `--term`, the defining file is looked up automatically).
+Combined filters use AND. Tags include descendants, so `--tag project` also matches `#project/launch`; add `--exact-tag` for an exact match. Property searches accept JSON strings, numbers, booleans, and null, and can match a member of an array property. Unquoted top-level colons in scalar YAML values (such as `description: Foo: bar`) are recovered by default with a non-blocking warning; files with unrecoverable YAML errors are omitted from property matching and reported via `skippedFrontmatterCount` in `search --json` (and on stderr in text mode). `backlinks` accepts `<file#anchor>`, `--anchor`, `--label`, or `--term <id-or-name>` (when `<file>` is omitted with `--term`, `--label`, or `--anchor`, the defining file is looked up automatically). Anchor-filtered backlinks match both heading labels and labeled content blocks (`{ref}`, `[](#label)`, `@label`, and `#label` links).
 
 For source keyword search paired with section paths and bodies in one call, run `markdown-chroma search-text <pattern> [file]` (use `--regex`, `--case-sensitive`, `--include-content`, `--limit`, `--max-chars`). Passing `[file]` and single-file queries (`sections`, `read-section`, `read-frontmatter`, `tables <file>`, `images <file>`, `search-text <file>`) use a fast path without loading the whole workspace index. MCP-style command aliases (`list-notes`, `read-terms`, `get-backlinks`, `search_text`, etc.) are also accepted.
 
@@ -91,7 +92,17 @@ If a title appears more than once, the error lists candidate heading paths. Sele
 markdown-chroma read-section guide.md --root ./notes --heading-path '["Installation","macOS"]'
 ```
 
-If the full path also appears more than once, candidates include IDs for those sections; use `--id` to select one. `--label` remains available for MyST heading labels. Specify exactly one of `--title`, `--heading-path`, `--id`, `--label`, or an observed `--line`.
+If the full path also appears more than once, candidates include IDs for those sections; use `--id` to select one. `--label` selects MyST heading labels, and `<file>` may be omitted with `--label` for project-wide lookup (`read-section --label sec-a --json` returns owning `file`, `label`, `targetKind`, `startLine`, `endLine`, `headingPath`, and `content`). Specify exactly one of `--title`, `--heading-path`, `--id`, `--label`, or an observed `--line`.
+
+To read any MyST `(label)=` target — including non-section labeled content blocks such as paragraphs, list items, admonitions/directives, tables, figures, and code blocks — use `read-label`:
+
+```sh
+markdown-chroma read-label para-rule --root ./notes --json
+markdown-chroma read-label para-rule --file a.md --root ./notes --json
+markdown-chroma read-label para-rule --owning-section --no-children --root ./notes
+```
+
+`read-label` resolves explicit `(label)=` targets before implicit heading labels, returns the exact labeled block's saved source and line range plus owning `headingPath` (or the enclosing section with `--owning-section`), and reports structured ambiguity candidates when multiple files define the same label.
 
 Section reads include child sections by default. Add `--no-children` for the selected section's own body. Reads return the original Markdown; add `--json` to receive the file and `content` as retrieval JSON.
 
@@ -203,7 +214,7 @@ markdown-chroma read --root ./notes --select '[
 ]' --max-chars 12000
 ```
 
-Batch sections return their own body by default. Set `"includeChildren":true` on a section selection to include its descendants. A section requires `file` and exactly one of `title`, `headingPath`, `id`, `label`, or an observed `line`. A term requires `name`; add `file` when the name has multiple definitions. Ambiguous selections return candidates alongside the other successful reads.
+Batch sections return their own body by default. Set `"includeChildren":true` on a section selection to include its descendants. A `section` requires `file` (except when selecting by MyST `label`) and exactly one of `title`, `headingPath`, `id`, `label`, or an observed `line`. A `label` selection takes a MyST `label` (section or content block) with optional `file`, `owningSection`, and `includeChildren`. A `term` requires `name`; add `file` when the name has multiple definitions. Ambiguous selections return candidates alongside the other successful reads.
 
 The batch accepts up to 100 selections. It removes repeated selections and merges overlapping source ranges within a file, preserving the original Markdown and line endings. A merged range appears at the position of its first selection; its `covers` information identifies the other selections included in that content. Separate ranges stay in request order.
 

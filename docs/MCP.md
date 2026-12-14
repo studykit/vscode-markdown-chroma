@@ -1,6 +1,6 @@
 # Markdown Chroma MCP server
 
-Give an MCP client access to a folder of saved Markdown/MyST files. The server provides the same retrieval and selective expansion features as the [CLI](CLI.md), through **17 tools**, with stdio or Streamable HTTP connections.
+Give an MCP client access to a folder of saved Markdown/MyST files. The server provides the same retrieval and selective expansion features as the [CLI](CLI.md), through **18 tools**, with stdio or Streamable HTTP connections.
 
 [Back to the overview](../README.md) · [CLI guide](CLI.md) · [Detailed index specification](CLI-INDEX-SPEC.md)
 
@@ -143,9 +143,10 @@ File arguments are exact paths relative to the server root. Optional arguments m
 | `list_notes` | `unresolved` | Files and titles |
 | `search_notes` | `tags`, `exactTag`, `where`, `hasProperty` | AND search; at least one tag/property filter is required |
 | `search_text` | **`pattern`**, `file`, `regex`, `caseSensitive`, `includeContent`, `limit`, `maxChars` | Search saved source lines grouped by owning heading path, with optional budgeted section bodies |
-| `get_backlinks` | **`file`**, `term` | Incoming references to a document or term |
+| `get_backlinks` | `file`, `anchor`, `label`, `term` | Incoming references to a document, anchor, MyST label (section or content block), or term; omit `file` with `term`, `label`, or `anchor` for global lookup |
 | `list_sections` | **`file`** | A tree of section titles |
-| `read_section` | **`file`**, **one of `title`, `headingPath`, `id`, `label`, or `line`**, `includeChildren`, `sourceHash` | Original Markdown, including child sections by default |
+| `read_section` | `file`, **one of `title`, `headingPath`, `id`, `label`, or `line`**, `includeChildren`, `sourceHash` | Original Markdown, including child sections by default; `file` is optional when selecting by `label` |
+| `read_label` | **`label`**, `file`, `owningSection`, `includeChildren`, `sourceHash` | Original Markdown, line range, `targetKind`, and owning `headingPath` for a MyST `(label)=` section or labeled content block |
 | `read_lines` | **`file`**, **`startLine`**, `endLine`, `sourceHash` | Exact source range; default 20 lines, clamped at EOF; no index refresh |
 | `read_frontmatter` | **`file`**, `sourceHash` | Original YAML including delimiters; empty content when absent |
 | `list_tables` | `file`, `section` | Captions, headers, and owning heading paths |
@@ -154,7 +155,7 @@ File arguments are exact paths relative to the server root. Optional arguments m
 | `list_terms` | `file`, `glossary`, `name`, `reviewed` | Canonical term names, files, IDs, and optional `ko`, `aliases`, `formerly`, and `reviewed`. The `name` filter matches all names. |
 | `read_terms` | **`names` or `ids`**, `file`, `sourceHash` | Multiple selected definitions; `file` applies only to name selection |
 | `read_glossaries` | **`ids` or `file` with `title` or `headingPath`** | Original Markdown for selected glossaries; titles select the owning section |
-| `read_items` | **`selections` or `ids`**, `maxChars` | Budgeted sections/terms by natural names, or legacy term/glossary IDs |
+| `read_items` | **`selections` or `ids`**, `maxChars` | Budgeted sections/labels/terms by natural names or global MyST labels, or legacy term/glossary IDs |
 
 A `section` filter also requires `file`. `where` is a JSON object with string, number, boolean, or null values; array properties match members. Tags include descendants by default.
 
@@ -179,7 +180,7 @@ Use `read_items` after discovering the needed files and names, reducing separate
 }
 ```
 
-Accept 1–100 selections. A section requires `file` and exactly one of `title`, `headingPath`, `id`, `label`, or an observed `line`. It returns its own body by default; `includeChildren: true` includes descendants. This default is specific to batch reads; `read_section` still includes children by default. A term requires `name` and optionally `file` to disambiguate definitions. Each selection can supply `sourceHash` when a previous Node/debug snapshot must match.
+Accept 1–100 selections. A `section` requires `file` (except when selecting by MyST `label`) and exactly one of `title`, `headingPath`, `id`, `label`, or an observed `line`. It returns its own body by default; `includeChildren: true` includes descendants. This default is specific to batch reads; `read_section` still includes children by default. A `label` requires a MyST `label` (section or content block) and optionally `file`, `owningSection`, or `includeChildren`. A `term` requires `name` and optionally `file` to disambiguate definitions. Each selection can supply `sourceHash` when a previous Node/debug snapshot must match.
 
 Repeated selections are removed. Overlapping ranges in a file return original source once, positioned at the first contributing selection, with `covers` listing the other names included. Separate ranges preserve request order. No generated summaries replace source.
 

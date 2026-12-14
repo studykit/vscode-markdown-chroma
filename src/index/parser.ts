@@ -184,7 +184,18 @@ export function parseIndex(file: string, source: string, settings: Record<string
   };
   const sourceRaw = (node: Node) => {
     const bounds = range(node); const column = node.position?.start.column ?? 1;
-    if (node.type === 'mystRole' || node.type === 'cite') return lines[bounds.startLine - 1]?.slice(column - 1, node.position?.end.column ? node.position.end.column - 1 : undefined).replace(/\r$/, '') ?? '';
+    if (node.type === 'mystRole' || node.type === 'cite') {
+      const endColumn = node.position?.end.column;
+      if (bounds.startLine === bounds.endLine) {
+        return lines[bounds.startLine - 1]?.slice(column - 1, endColumn ? endColumn - 1 : undefined).replace(/\r$/, '') ?? '';
+      }
+      const span = lines.slice(bounds.startLine - 1, bounds.endLine).map(line => line.replace(/\r$/, ''));
+      if (span.length) {
+        span[0] = span[0].slice(column - 1);
+        if (endColumn) span[span.length - 1] = span[span.length - 1].slice(0, endColumn - 1);
+      }
+      return span.join('\n');
+    }
     if (node.chromaSource !== undefined && node.chromaOffset !== undefined) {
       const original = node.chromaSource.slice(node.chromaOffset);
       // Reference-style links and balanced destinations are left literal in the source record.

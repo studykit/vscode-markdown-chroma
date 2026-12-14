@@ -33,7 +33,7 @@ test('batch reads merge overlapping sections/definitions, preserve CRLF and firs
   assert.ok(tiny.status === 'ok' && merged.status === 'ok');
   assert.equal(tiny.file, 'tiny.md'); assert.equal(tiny.content, '# Tiny\ny\n');
   assert.equal(merged.content, guide); assert.equal(merged.kind, 'section');
-  assert.deepEqual(merged.covers?.map(c => c.kind === 'term' ? c.name : c.title), ['First', 'AST']);
+  assert.deepEqual(merged.covers?.map(c => c.kind === 'term' ? c.name : c.kind === 'label' ? c.label : c.title), ['First', 'AST']);
   assert.equal(result.budget.usedChars, [...guide, ...tiny.content].length);
   const json = presentResult(result, q); assertRetrievalResult(json);
   assert.equal(json.complete, true); assert.equal(json.budget, undefined);

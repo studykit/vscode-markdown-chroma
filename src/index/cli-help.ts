@@ -13,9 +13,10 @@ Commands:
   notes                     List indexed files and titles
   search                    Filter notes by tags and frontmatter properties
   search-text <pattern>     Search saved Markdown lines and map matches to heading paths
-  backlinks [file[#anchor]]  List incoming references to a document, anchor, or term
+  backlinks [file[#anchor]]  List incoming references to a document, anchor, label, or term
   sections <file>           List a document's section outline
-  read-section <file>       Read one section by title, heading path, ID, label, or line
+  read-section [file]       Read one section by title, heading path, ID, label (file optional), or line
+  read-label <label>        Read a MyST (label)= section or labeled content block (file optional)
   read-lines <file>         Read exact saved source lines without refreshing the index
   read-frontmatter <file>   Read original YAML frontmatter
   expand-directive <file>   Expand one directive or embed at an observed line
@@ -25,7 +26,7 @@ Commands:
   terms [file]              List term definitions across the root or one file
   read-term                 Read term definitions by name or global ID
   read-glossary             Read whole glossaries by owning heading or global ID
-  read                      Batch-read sections, terms, or glossaries
+  read                      Batch-read sections, labels, terms, or glossaries
 
 ${globalFooter}
 Cache defaults to MARKDOWN_CHROMA_CACHE_DIR or the OS user cache directory (not the project root).
@@ -196,14 +197,15 @@ Examples:
   markdown-chroma search-text "before_delegat" --regex --limit 20 --root ./notes
 `,
 
-  backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor>] [--term <id-or-name>] [global options]
-   or: markdown-chroma backlinks --term <id-or-name> [global options]
+  backlinks: `Usage: markdown-chroma backlinks <file[#anchor]> [--anchor <anchor> | --label <label>] [--term <id-or-name>] [global options]
+   or: markdown-chroma backlinks (--term <id-or-name> | --label <label> | --anchor <label>) [global options]
 
 List incoming references to a root-relative document path, heading/label anchor, or term.
-When <file> is omitted with --term, the defining document is looked up automatically.
+When <file> is omitted with --term, --label, or --anchor, the defining document is looked up automatically.
 
 Options:
-  --anchor <anchor>      Restrict backlinks to one heading slug, label, or fragment (or pass file#anchor)
+  --anchor <anchor>      Restrict backlinks to one heading slug, label, or fragment (or pass file#anchor); resolves globally when <file> is omitted
+  --label <label>        Restrict backlinks to one MyST (label)= target (section or content block); resolves globally when <file> is omitted
   --term <id-or-name>    Restrict backlinks to one local/global term ID or term name
 
 ${globalFooter}
@@ -211,6 +213,8 @@ ${globalFooter}
 Examples:
   markdown-chroma backlinks docs/guide.md --root ./notes
   markdown-chroma backlinks docs/guide.md#setup --json --root ./notes
+  markdown-chroma backlinks --label para-rule --json --root ./notes
+  markdown-chroma backlinks --anchor sec-a --json --root ./notes
   markdown-chroma backlinks glossary.md --term term-ast --json --root ./notes
   markdown-chroma backlinks --term AST --json --root ./notes
 `,
@@ -228,15 +232,17 @@ Examples:
 `,
 
   'read-section': `Usage: markdown-chroma read-section <file> (--title <t> | --heading-path <JSON> | --id <id> | --label <l> | --line <n>) [options]
+   or: markdown-chroma read-section --label <label> [options]
 
 Read original saved Markdown for one section. Includes child subsections by default.
 Titles match exactly; duplicate titles require --heading-path.
+Omit <file> with --label to resolve a MyST heading label project-wide (non-section labels require read-label or read --select with kind "label").
 
 Options:
   --title <title>          Exact section title
   --heading-path <JSON>    JSON array of heading titles from top to target
   --id <section-id>        Section ID (use "preamble" for content before the first heading)
-  --label <label>          Explicit MyST label attached to the section
+  --label <label>          Explicit MyST label attached to the section (file optional)
   --line <n>               1-based line number observed in grep/rg output
   --no-children            Return only the section's own body without child subsections
   --source-hash <hash>     Verify saved file hash (from --debug) before reading
@@ -246,7 +252,31 @@ ${globalFooter}
 Examples:
   markdown-chroma read-section guide.md --title 'Setup' --no-children --root ./notes
   markdown-chroma read-section guide.md --heading-path '["Setup","macOS"]' --root ./notes
+  markdown-chroma read-section --label sec-a --json --root ./notes
   markdown-chroma read-section guide.md --line 42 --root ./notes
+`,
+
+  'read-label': `Usage: markdown-chroma read-label <label> [--file <file>] [--owning-section] [--no-children] [--source-hash <hash>] [global options]
+   or: markdown-chroma read-label [file] --label <label> [--owning-section] [--no-children] [--source-hash <hash>] [global options]
+
+Read a MyST (label)= target — either a section or a labeled content block (paragraph, list item,
+admonition/directive, table, figure, code block). Omit file for project-wide lookup; pass --file
+or a positional file to disambiguate duplicate labels.
+
+Options:
+  --label <label>        MyST label identifier (alternative to positional <label>)
+  --file <file>          Narrow lookup to one root-relative file
+  --owning-section       Return the owning section instead of just the labeled content block
+  --no-children          When reading a section (or with --owning-section), return only its own body
+  --source-hash <hash>   Verify saved file hash before reading
+
+${globalFooter}
+
+Examples:
+  markdown-chroma read-label para-rule --json --root ./notes
+  markdown-chroma read-label para-rule --file a.md --json --root ./notes
+  markdown-chroma read-label para-rule --owning-section --no-children --root ./notes
+  markdown-chroma read-label sec-a --root ./notes
 `,
 
   'read-lines': `Usage: markdown-chroma read-lines <file> --start <n> [--end <n>] [--source-hash <hash>] [global options]
@@ -393,18 +423,19 @@ Examples:
   read: `Usage: markdown-chroma read --select <JSON> [--max-chars <n>] [global options]
    or: markdown-chroma read --id <id>... [global options]
 
-Batch-read sections, terms, or glossaries in request order. Overlapping saved source
-ranges are merged and returned once. Sections return their own body unless
-"includeChildren": true is set in the selection object.
+Batch-read sections, MyST labels (sections or labeled content blocks), terms, or glossaries in
+request order. Overlapping saved source ranges are merged and returned once. Sections return their
+own body unless "includeChildren": true is set in the selection object.
 
 Options:
-  --select <JSON>    JSON array of 1–100 selection objects (section or term)
+  --select <JSON>    JSON array of 1–100 selection objects (section, label, or term)
   --max-chars <n>    Unicode character budget (default: 12000); oversized groups are omitted
   --id <id>          Global term/glossary ID (repeatable; mutually exclusive with --select)
 
 ${globalFooter}
 
 Examples:
+  markdown-chroma read --select '[{"kind":"section","label":"sec-a"},{"kind":"label","label":"para-rule"},{"kind":"term","name":"AST"}]' --root ./notes
   markdown-chroma read --select '[{"kind":"section","file":"guide.md","title":"Setup"},{"kind":"term","name":"AST"}]' --root ./notes
   markdown-chroma read --id 'a.md#term-ast' --id 'b.md#glossary-1' --root ./notes
 `,
@@ -432,13 +463,19 @@ Pass --root <dir> if the target folder is not the current working directory.
        markdown-chroma sections docs/guide.md --json
        markdown-chroma read-section docs/guide.md --title "Setup" --no-children
        markdown-chroma read-section docs/guide.md --heading-path '["Setup","macOS"]'
-   - Batch-read multiple sections/terms (merges overlaps, enforces --max-chars):
-       markdown-chroma read --select '[{"kind":"section","file":"docs/guide.md","title":"Setup"},{"kind":"term","name":"AST"}]'
+   - Read MyST (label)= sections or labeled content blocks without knowing the file:
+       markdown-chroma read-section --label sec-a --json
+       markdown-chroma read-label para-rule --json
+       markdown-chroma read-label para-rule --owning-section --no-children --json
+   - Batch-read multiple sections, labels, and terms (merges overlaps, enforces --max-chars):
+       markdown-chroma read --select '[{"kind":"section","label":"sec-a"},{"kind":"label","label":"para-rule"},{"kind":"term","name":"AST"}]'
 
 2. Backlinks and glossary terms
-   - Document or heading/anchor backlinks:
+   - Document, heading/anchor, or MyST label backlinks (file is optional for --label/--anchor):
        markdown-chroma backlinks docs/guide.md --json
        markdown-chroma backlinks docs/guide.md#setup --json
+       markdown-chroma backlinks --label para-rule --json
+       markdown-chroma backlinks --anchor sec-a --json
    - Term backlinks (file is optional; resolves local/global ID or term name):
        markdown-chroma backlinks --term term-ast --json
        markdown-chroma backlinks --term "Worker session" --json

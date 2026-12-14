@@ -22,12 +22,14 @@ const file = text.describe('Root-relative Markdown file path; use paths returned
 const ids = z.array(text).min(1).describe('Global IDs from list_terms or list_glossaries, in desired output order.');
 const scope = { file: file.optional() };
 const sectionScope = z.strictObject({ ...scope, section: text.optional() }).refine(value => !value.section || !!value.file, 'section requires file');
-const sectionFields = { file, title: text.optional(), headingPath: z.array(text).min(1).optional(), id: text.optional(),
+const sectionFields = { file: file.optional(), title: text.optional(), headingPath: z.array(text).min(1).optional(), id: text.optional(),
   label: text.optional(), line: z.number().int().min(1).max(1000000).optional(), includeChildren: z.boolean().optional(), sourceHash: text.optional() };
 const oneSection = (v: { title?: string; headingPath?: string[]; id?: string; label?: string; line?: number }) =>
   [v.title, v.headingPath, v.id, v.label, v.line].filter(value => value !== undefined).length === 1;
+const fileOrLabel = (v: { file?: string; label?: string }) => !!v.file || v.label !== undefined;
 const selection = z.union([
-  z.strictObject({ kind: z.literal('section'), ...sectionFields }).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line'),
+  z.strictObject({ kind: z.literal('section'), ...sectionFields }).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line').refine(fileOrLabel, 'file is required unless selecting by label'),
+  z.strictObject({ kind: z.literal('label'), label: text, ...scope, owningSection: z.boolean().optional(), includeChildren: z.boolean().optional(), sourceHash: text.optional() }),
   z.strictObject({ kind: z.literal('term'), name: text, ...scope, sourceHash: text.optional() }),
 ]);
 export const querySchemas = {
@@ -56,11 +58,13 @@ export const querySchemas = {
     where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     hasProperty: z.array(text).min(1).optional(),
   }).refine(value => !!(value.tags?.length || value.hasProperty?.length || value.where !== undefined), 'At least one tag or property filter is required'),
-  backlinks: z.strictObject({ file: file.optional(), term: text.optional(), anchor: text.optional() })
-    .refine(value => !!value.file || !!value.term, 'Specify a file or --term')
-    .refine(value => !value.anchor || !!value.file, 'anchor requires file'),
+  backlinks: z.strictObject({ file: file.optional(), term: text.optional(), anchor: text.optional(), label: text.optional() })
+    .refine(value => !!value.file || !!value.term || !!value.anchor || !!value.label, 'Specify a file, --term, --label, or --anchor')
+    .refine(value => !(value.anchor && value.label), 'Specify at most one of --anchor or --label')
+    .refine(value => !!value.file || !(value.term && (value.anchor || value.label)), 'Specify either --term or --label/--anchor when file is omitted'),
   sections: z.strictObject({ file }),
-  'read-section': z.strictObject(sectionFields).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line'),
+  'read-section': z.strictObject(sectionFields).refine(oneSection, 'Specify exactly one title, headingPath, id, label or line').refine(fileOrLabel, 'file is required unless selecting by label'),
+  'read-label': z.strictObject({ label: text, ...scope, owningSection: z.boolean().optional(), includeChildren: z.boolean().optional(), sourceHash: text.optional() }),
   'read-lines': z.strictObject({ file, startLine: z.number().int().min(1).max(1000000), endLine: z.number().int().min(1).max(1000000).optional(), sourceHash: text.optional() })
     .refine(value => value.endLine === undefined || value.endLine >= value.startLine, 'endLine must be at or after startLine'),
   'read-frontmatter': z.strictObject({ file, sourceHash: text.optional() }),
@@ -165,6 +169,7 @@ function singleFileTarget(query: IndexQuery): string | undefined {
   switch (query.command) {
     case 'sections':
     case 'read-section':
+    case 'read-label':
     case 'read-frontmatter':
       return query.arguments.file;
     case 'tables':
@@ -300,7 +305,12 @@ function executeDocumentQuery(index: MarkdownIndex, document: DocumentIndex, dia
       const includeChildren = args.includeChildren !== false;
       const endLine = includeChildren ? section.endLine : section.ownEndLine;
       const content = index.read({ ...section, file: document.file, sourceHash: document.sourceHash }, args.sourceHash, endLine, singleFileMode);
-      return envelope({ file: document.file, section, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+      return envelope({ file: document.file, section, targetKind: 'section' as const, headingPath: section.headingPath, sourceHash: document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+    }
+    case 'read-label': {
+      const args = query.arguments;
+      const resolved = index.resolveLabel(args.label, document);
+      return buildLabelReadResult(index, resolved, args, envelope, singleFileMode);
     }
     case 'tables':
     case 'images': {
@@ -468,24 +478,60 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
       return executeSearchText(index, scoped, index.diagnostics, query.arguments);
     }
     case 'sections':
-    case 'read-frontmatter':
-    case 'read-section': {
+    case 'read-frontmatter': {
       const document = index.document(query.arguments.file);
       return executeDocumentQuery(index, document, index.diagnostics, query, false);
     }
+    case 'read-section': {
+      if (query.arguments.file) {
+        const document = index.document(query.arguments.file);
+        return executeDocumentQuery(index, document, index.diagnostics, query, false);
+      }
+      const args = query.arguments;
+      let resolved: ReturnType<MarkdownIndex['resolveLabel']>;
+      try { resolved = index.resolveLabel(args.label!); }
+      catch (error) {
+        if (error instanceof IndexError && error.code === 'labelNotFound') {
+          throw new IndexError('sectionNotFound', error.message);
+        }
+        throw error;
+      }
+      if (resolved.target.kind !== 'section' || !resolved.section) {
+        throw new IndexError('notASection', 'This label selects a content block. Use read-label or read --select with kind "label" to read it.', [{
+          file: resolved.document.file, label: resolved.target.label, kind: resolved.target.kind, line: resolved.target.startLine,
+          ...(resolved.section?.headingPath.length ? { headingPath: resolved.section.headingPath } : {}),
+        }]);
+      }
+      const section = resolved.section;
+      const includeChildren = args.includeChildren !== false;
+      const endLine = includeChildren ? section.endLine : section.ownEndLine;
+      const content = index.read({ ...section, file: resolved.document.file, sourceHash: resolved.document.sourceHash }, args.sourceHash, endLine, false);
+      return envelope({ file: resolved.document.file, label: resolved.target.label, targetKind: 'section' as const, headingPath: section.headingPath, section, sourceHash: resolved.document.sourceHash, startLine: section.startLine, endLine, includeChildren, content });
+    }
+    case 'read-label': {
+      const args = query.arguments;
+      const document = args.file ? index.document(args.file) : undefined;
+      const resolved = index.resolveLabel(args.label, document);
+      return buildLabelReadResult(index, resolved, args, envelope, false);
+    }
     case 'backlinks': {
       if (!query.arguments.file) {
-        const selector = query.arguments.term!;
-        const allTerms = documents.flatMap(d => d.terms);
-        const exact = allTerms.filter(t => t.id === selector || t.localId === selector || t.identifier === selector);
-        const matches = exact.length ? exact : allTerms.filter(t => matchesTermName(t, selector));
-        if (!matches.length) throw new IndexError('termNotFound', `Term was not found: ${selector}`);
-        if (matches.length > 1) throw new IndexError('ambiguousTerm', `Multiple definitions match: ${selector}`, matches);
-        const document = index.document(matches[0].file);
-        return envelope({ file: document.file, backlinks: index.backlinks(document, matches[0].id) });
+        if (query.arguments.term) {
+          const selector = query.arguments.term;
+          const allTerms = documents.flatMap(d => d.terms);
+          const exact = allTerms.filter(t => t.id === selector || t.localId === selector || t.identifier === selector);
+          const matches = exact.length ? exact : allTerms.filter(t => matchesTermName(t, selector));
+          if (!matches.length) throw new IndexError('termNotFound', `Term was not found: ${selector}`);
+          if (matches.length > 1) throw new IndexError('ambiguousTerm', `Multiple definitions match: ${selector}`, matches);
+          const document = index.document(matches[0].file);
+          return envelope({ file: document.file, backlinks: index.backlinks(document, matches[0].id) });
+        }
+        const label = (query.arguments.label ?? query.arguments.anchor)!;
+        const resolved = index.resolveLabel(label);
+        return envelope({ file: resolved.document.file, anchor: resolved.target.label, targetKind: resolved.target.kind, backlinks: index.backlinks(resolved.document, undefined, resolved.target.label) });
       }
       let targetFile = query.arguments.file;
-      let anchor = query.arguments.anchor;
+      let anchor = query.arguments.anchor ?? query.arguments.label;
       if (anchor === undefined && targetFile.includes('#') && !documents.some(d => d.file === targetFile)) {
         const hashIndex = targetFile.indexOf('#');
         anchor = targetFile.slice(hashIndex + 1);
@@ -560,4 +606,33 @@ function executeQuery(index: MarkdownIndex, query: IndexQuery) {
       return envelope({ items }, index.complete && items.every(item => item.status === 'ok'));
     }
   }
+}
+
+function buildLabelReadResult<E extends <T extends object>(result: T, complete?: boolean) => T & { schemaVersion: number; complete: boolean; diagnostics?: Diagnostic[] }>(
+  index: MarkdownIndex,
+  resolved: ReturnType<MarkdownIndex['resolveLabel']>,
+  args: QueryArguments<'read-label'>,
+  envelope: E,
+  singleFileMode: boolean,
+) {
+  const { document, target, section } = resolved;
+  const useSection = target.kind === 'section' || !!args.owningSection;
+  const includeChildren = args.includeChildren !== false;
+  const startLine = useSection && section ? section.startLine : target.startLine;
+  const endLine = useSection && section ? (includeChildren ? section.endLine : section.ownEndLine) : target.endLine;
+  const content = index.read({ file: document.file, sourceHash: document.sourceHash, startLine, endLine }, args.sourceHash, endLine, singleFileMode);
+  return envelope({
+    file: document.file,
+    label: target.label,
+    targetKind: target.kind,
+    startLine,
+    endLine,
+    headingPath: section?.headingPath ?? [],
+    sectionId: section?.id ?? null,
+    ...(target.kind === 'section' && section ? { title: section.title } : {}),
+    ...(args.owningSection ? { owningSection: true } : {}),
+    ...(useSection ? { includeChildren } : {}),
+    sourceHash: document.sourceHash,
+    content,
+  });
 }
