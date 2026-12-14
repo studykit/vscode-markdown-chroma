@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.14
+
+- Reorganize `markdown-chroma --help` into a concise search/retrieval cheat sheet (including `read --select`, `read-label`, `read-section`, `read-term`, and `backlinks` flags/examples) and move project configuration, indexing, `check`, `diagnostics`, `watch`, and `mcp` documentation to `markdown-chroma --setup-help` (`help setup`).
+- Add optional line-boundary pagination (`--max-chars <n>` and `--start-line <n>`, returning `truncated`, `nextStartLine`, and `totalEndLine`) to `read-label` and `read-section` across CLI, `IndexService`, and MCP (`read_label`, `read_section`).
+
 ## 0.2.13
 
 - Support global (file-optional) MyST `(label)=` lookup in `read-section --label <label>`, `read --select`, `backlinks --label <label>` / `--anchor <label>`, `IndexService`, and MCP (`read_section`, `read_items`, `get_backlinks`) using explicit-before-implicit precedence with structured `ambiguousLabel` candidates.
